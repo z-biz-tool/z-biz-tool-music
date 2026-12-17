@@ -15,7 +15,7 @@
  * 这些常量一旦改动，所有历史截图都会对不上，改动前先问一句"教材里怎么写"。
  */
 
-import { MusicError, beatsPerMeasure, measureCount, type Note, type Score } from "./model.ts";
+import { MusicError, measureCount, measureTable, type Note, type Score } from "./model.ts";
 import { splitAtBarlines } from "./abc.ts";
 
 const DEGREE_STEPS = [0, 2, 4, 5, 7, 9, 11];
@@ -144,19 +144,23 @@ function noteToToken(note: Note, key: Score["key"], base: number): JianpuToken {
 /**
  * 取某条轨的简谱排版模型。
  * 跨小节的音会被切开（简谱不能画跨小节的增时线），切口处打连音弧。
+ * 变拍号由 measureTable 展开（每小节各自拍数）；倚音在简谱里没有通行写法，跳过。
  */
 export function buildJianpu(score: Score, trackIndex: number, title = score.title): JianpuLayout {
   const track = score.tracks[trackIndex];
   if (!track) throw new MusicError(`没有第 ${trackIndex + 1} 条轨道`);
-  const bpm = beatsPerMeasure(score);
-  const bars = measureCount(score);
+  const bars = measureTable(score);
   const base = chooseBase(
     track.notes.filter((n) => n.pitch >= 0).map((n) => n.pitch),
     score.key.tonic,
   );
-  const measures: JianpuMeasure[] = Array.from({ length: bars }, (_, i) => ({ index: i, chords: [] }));
-  for (const seg of splitAtBarlines(track.notes, bpm)) {
-    const bar = Math.min(bars - 1, Math.floor((seg.start + 1e-9) / bpm));
+  const measures: JianpuMeasure[] = Array.from({ length: bars.length }, (_, i) => ({ index: i, chords: [] }));
+  const segs = splitAtBarlines(
+    track.notes.filter((n) => !n.grace),
+    bars.map((b) => b.start),
+  );
+  for (const seg of segs) {
+    const bar = Math.min(bars.length - 1, bars.findIndex((b) => seg.start >= b.start - 1e-9 && seg.start < b.end - 1e-9));
     const tokens = seg.notes
       .filter((n) => n.pitch >= 0)
       .sort((a, b) => a.pitch - b.pitch)
@@ -171,7 +175,7 @@ export function buildJianpu(score: Score, trackIndex: number, title = score.titl
     tokens[tokens.length - 1] = { ...last, tie: seg.notes.some((n) => n.tie) || last.tie };
     measures[bar].chords.push({ tokens, start: seg.start, dur: seg.dur });
   }
-  return { measures, beatsPerMeasure: bpm, key: score.key, tempo: score.tempo, title };
+  return { measures, beatsPerMeasure: measureCount(score) > 0 ? bars[0].end - bars[0].start : 4, key: score.key, tempo: score.tempo, title };
 }
 
 /** 单个 token 的估算宽度（px），排版换行用；比真实渲染略宽，宁可提前换行 */

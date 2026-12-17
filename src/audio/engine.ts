@@ -12,17 +12,22 @@
  *   - 混音走 Tone.Channel（音量 + 声像），与界面上的推子一一对应；
  *   - 导出用 Tone.Offline 离线渲染，比实时录音稳（不受 CPU 抖动影响）。
  *
- * 时序约定：score 里的拍 → 秒 = 拍 * 60 / tempo。v0.1 一曲一个速度，不做速度变化。
+ * 时序约定（v2）：载入时先过 arrange.playbackPipeline —— 反复/跳房子/跳转展开成
+ * 线性小节序列，变速表折算成秒；所有事件都按【绝对秒】调度，
+ * 播放头读 transport.seconds 再反算回拍。Transport 的 bpm 只做初始对齐
+ * （让 tick 数≈拍数，排查问题时读数直观），真正的拍秒换算走速度段。
  */
 
 import * as Tone from "tone";
-import { audibleTracks, type InstrumentId, type Score, type Track } from "../core/model.ts";
+import { audibleTracks, measureTable, type InstrumentId, type Score, type Track } from "../core/model.ts";
+import { beatToSecFn, playbackPipeline, playableEvents, secToBeatFn, type PlaybackView, type TempoSeg } from "../core/arrange.ts";
 import { makeSampler, preload, preloadFor } from "./samples.ts";
 
 export interface TransportState {
   playing: boolean;
   /** 当前拍位置（小数） */
   beat: number;
+  /** 当前位置生效的速度（变速表按拍位取） */
   tempo: number;
 }
 
@@ -351,30 +356,19 @@ function velocityGain(vel: number): number {
   return Math.max(0.06, Math.pow(v, 1.35));
 }
 
-/** 一段可播放的音符事件（拍 → 秒） */
-interface Event {
-  beat: number;
-  durBeats: number;
-  pitch: number;
-  vel: number;
-}
-
-function eventsOf(track: Track): Event[] {
-  return track.notes
-    .filter((n) => n.pitch >= 0 && n.dur > 0)
-    .map((n) => ({ beat: n.start, durBeats: n.dur, pitch: n.pitch, vel: n.vel }))
-    .sort((a, b) => a.beat - b.beat);
-}
-
 export class PlaybackEngine {
   private nodes = new Map<string, TrackNode>();
   /** 全局总线：所有轨、教具琴、节拍器都汇到这里 */
   private bus: MixBus | null = null;
   private score: Score | null = null;
+  /** 载入时展开好的播放视图（曲式已复制平移） */
+  private view: PlaybackView | null = null;
+  /** 展开视图的速度段；拍秒换算全走它 */
+  private segs: TempoSeg[] | null = null;
   /** load 的世代号：切歌时用它丢弃"迟到的上一次加载" */
   private loadToken = 0;
   private scheduled: number[] = [];
-  private metronomeId: number | null = null;
+  private metronomeIds: number[] = [];
   private clickSynth: Tone.MembraneSynth | null = null;
   private metronomeOn = false;
   private loop: { from: number; to: number } | null = null;
@@ -413,11 +407,24 @@ export class PlaybackEngine {
 
   private emit(): void {
     const t = Tone.getTransport();
+    const beat = this.segs ? secToBeatFn(this.segs)(t.seconds) : t.seconds / this.secPerBeat();
     this.onTick?.({
       playing: t.state === "started",
-      beat: t.seconds / this.secPerBeat(),
-      tempo: this.score?.tempo ?? 100,
+      beat,
+      tempo: this.tempoAt(beat),
     });
+  }
+
+  /** 某拍位当时生效的速度（变速表按拍取，恒速曲就是 tempo 字段） */
+  tempoAt(beat: number): number {
+    const score = this.score;
+    if (!score) return 100;
+    let bpm = score.tempo;
+    for (const c of score.tempoMap ?? []) {
+      if (c.beat <= beat + 1e-9) bpm = c.bpm;
+      else break;
+    }
+    return bpm;
   }
 
   /**
@@ -434,6 +441,9 @@ export class PlaybackEngine {
     const token = ++this.loadToken;
     this.stop();
     this.score = score;
+    const pipeline = playbackPipeline(score);
+    this.view = pipeline.view;
+    this.segs = pipeline.segs;
     for (const n of this.nodes.values()) {
       n.voice?.dispose();
       n.kit?.dispose();
@@ -497,48 +507,53 @@ export class PlaybackEngine {
     const transport = Tone.getTransport();
     for (const id of this.scheduled) transport.clear(id);
     this.scheduled = [];
-    if (this.metronomeId !== null) {
-      transport.clear(this.metronomeId);
-      this.metronomeId = null;
-    }
+    for (const id of this.metronomeIds) transport.clear(id);
+    this.metronomeIds = [];
     const score = this.score;
-    if (!score) return;
-    const spb = this.secPerBeat(score);
-    // 让 transport 的 bpm 与乐谱对齐。事件是按秒排的，理论上 bpm 不参与也能对，
-    // 但 transport.ticks / position / loopStart 都靠 bpm 换算，两边不一致时
-    // 读数是歪的（比如 72 BPM 的曲子 transport.bpm 显示 120）。对齐后 tick 与拍
-    // 一一对应，排查问题看 tick 数就等于看拍数。
+    const view = this.view;
+    const segs = this.segs;
+    if (!score || !view || !segs) return;
+    const toSec = beatToSecFn(segs);
+    // 让 transport 的 bpm 与乐谱【初始】速度对齐。事件是按秒排的，bpm 不参与
+    // 换算，但 transport.ticks / position / loopStart 都靠 bpm 换算，两边不一致
+    // 时读数是歪的。变速段的换算走 segs，这里只做恒速基准对齐。
     transport.bpm.value = score.tempo;
-    const audible = new Set(audibleTracks(score).map((t) => t.id));
-    for (const track of score.tracks) {
+    // 展开视图的轨道替换原轨（反复已复制、装饰音已展开）
+    const expanded: Score = { ...score, tracks: view.tracks, tempoMap: view.tempoMap.length > 0 ? view.tempoMap : undefined };
+    const audible = new Set(audibleTracks(expanded).map((t) => t.id));
+    for (const track of expanded.tracks) {
       const node = this.nodes.get(track.id);
       if (!node) continue;
       // 不可闻的轨整轨跳过。这里必须在事件循环【外】判断：
       // 之前写成循环内的 break，第一个事件就把整轨的调度打断了 —— 后果是
       // 该轨一个音都不响，而且现象是"少了一层"，比全静音更难查。
       if (!audible.has(track.id)) continue;
-      for (const ev of eventsOf(track)) {
+      for (const ev of playableEvents(track.notes)) {
+        const startSec = toSec(ev.beat);
+        const durSec = Math.max(0.04, toSec(ev.beat + ev.dur) - startSec);
         const id = transport.schedule((time) => {
-          const dur = Math.max(0.05, ev.durBeats * spb);
-          if (node.kit) node.kit.trigger(time, ev.pitch, dur, ev.vel);
-          else node.voice?.triggerAttackRelease(midiToFreq(ev.pitch), dur, time, velocityGain(ev.vel));
-        }, ev.beat * spb);
+          if (node.kit) node.kit.trigger(time, ev.pitch, durSec, ev.vel);
+          else node.voice?.triggerAttackRelease(midiToFreq(ev.pitch), durSec, time, velocityGain(ev.vel));
+        }, startSec);
         this.scheduled.push(id);
       }
     }
     if (this.metronomeOn) this.installMetronome();
     if (this.loop) {
       transport.loop = true;
-      transport.loopStart = this.loop.from * spb;
-      transport.loopEnd = this.loop.to * spb;
+      transport.loopStart = toSec(this.loop.from);
+      transport.loopEnd = toSec(this.loop.to);
     }
   }
 
   get durationBeats(): number {
-    if (!this.score) return 0;
-    let end = 0;
-    for (const t of this.score.tracks) for (const n of t.notes) end = Math.max(end, n.start + n.dur);
-    return end;
+    return this.view?.endBeat ?? 0;
+  }
+
+  /** 展开后的时长（秒）——离线渲染与循环兜底用 */
+  get durationSec(): number {
+    if (!this.view || !this.segs) return 0;
+    return beatToSecFn(this.segs)(this.view.endBeat);
   }
 
   /** 是否已经为某份乐谱建好音色节点（决定 play 前要不要 load） */
@@ -610,7 +625,8 @@ export class PlaybackEngine {
   async play(fromBeat?: number): Promise<void> {
     await this.ensureContextRunning();
     const transport = Tone.getTransport();
-    if (fromBeat !== undefined) transport.seconds = fromBeat * this.secPerBeat();
+    const toSec = this.segs ? beatToSecFn(this.segs) : (b: number): number => b * this.secPerBeat();
+    if (fromBeat !== undefined) transport.seconds = toSec(fromBeat);
     this.startTicker();
     transport.start();
     this.emit();
@@ -632,7 +648,8 @@ export class PlaybackEngine {
 
   seek(beat: number): void {
     const transport = Tone.getTransport();
-    transport.seconds = Math.max(0, beat * this.secPerBeat());
+    const toSec = this.segs ? beatToSecFn(this.segs) : (b: number): number => b * this.secPerBeat();
+    transport.seconds = Math.max(0, toSec(beat));
     this.emit();
   }
 
@@ -642,6 +659,9 @@ export class PlaybackEngine {
     // tempo 变了要重排：事件是按秒算的
     const wasPlaying = transport.state === "started";
     const at = transport.seconds;
+    const pipeline = this.score ? playbackPipeline(this.score) : null;
+    this.view = pipeline?.view ?? null;
+    this.segs = pipeline?.segs ?? null;
     this.scheduleAll();
     transport.seconds = at;
     if (wasPlaying) transport.start();
@@ -649,30 +669,42 @@ export class PlaybackEngine {
 
   setMetronome(on: boolean): void {
     this.metronomeOn = on;
-    if (this.metronomeId !== null) {
-      Tone.getTransport().clear(this.metronomeId);
-      this.metronomeId = null;
-    }
+    for (const id of this.metronomeIds) Tone.getTransport().clear(id);
+    this.metronomeIds = [];
     if (on) this.installMetronome();
   }
 
+  /**
+   * 节拍器：按展开视图逐拍单击。变速与变拍都在拍位层面处理——
+   * 每一小节按自己的拍数出点，强拍（小节第一拍）高音。
+   * 以前用 scheduleRepeat 恒速打点，v2 起速度段/小节表都在变，逐拍排点最诚实。
+   */
   private installMetronome(): void {
     const score = this.score;
-    if (!score) return;
-    const spb = this.secPerBeat(score);
+    const view = this.view;
+    const segs = this.segs;
+    if (!score || !view || !segs) return;
     if (!this.clickSynth) {
       // 节拍器走同一条总线，跟着限幅一起兜底；音量压得比原来低一档，
       // 因为总线的压缩会把它抬起来。
       this.clickSynth = new Tone.MembraneSynth({ pitchDecay: 0.008, octaves: 2, volume: -22 }).connect(this.ensureBus().input);
     }
     const click = this.clickSynth;
-    const beatsPerBar = (score.time[0] * 4) / score.time[1];
-    const id = Tone.getTransport().scheduleRepeat((time) => {
-      const beat = Math.round(Tone.getTransport().seconds / spb);
-      const isDownbeat = Math.abs(beat % beatsPerBar) < 1e-6;
-      click.triggerAttackRelease(isDownbeat ? 1600 : 1200, 0.02, time, isDownbeat ? 0.5 : 0.28);
-    }, spb);
-    this.metronomeId = id;
+    const toSec = beatToSecFn(segs);
+    const expanded: Score = { ...score, tracks: view.tracks, tempoMap: view.tempoMap.length > 0 ? view.tempoMap : undefined };
+    const transport = Tone.getTransport();
+    for (const bar of measureTable(expanded)) {
+      const barBeats = bar.end - bar.start;
+      for (let b = 0; b < barBeats; b++) {
+        const beat = bar.start + b;
+        if (beat >= view.endBeat - 1e-9) break;
+        const isDownbeat = b === 0;
+        const id = transport.schedule((time) => {
+          click.triggerAttackRelease(isDownbeat ? 1600 : 1200, 0.02, time, isDownbeat ? 0.5 : 0.28);
+        }, toSec(beat));
+        this.metronomeIds.push(id);
+      }
+    }
   }
 
   setLoop(from: number, to: number | null): void {
@@ -684,8 +716,9 @@ export class PlaybackEngine {
     }
     this.loop = { from, to };
     transport.loop = true;
-    transport.loopStart = from * this.secPerBeat();
-    transport.loopEnd = to * this.secPerBeat();
+    const toSec = this.segs ? beatToSecFn(this.segs) : (b: number): number => b * this.secPerBeat();
+    transport.loopStart = toSec(from);
+    transport.loopEnd = toSec(to);
   }
 
   /**
@@ -727,6 +760,8 @@ export class PlaybackEngine {
 
   dispose(): void {
     this.stop();
+    for (const id of this.metronomeIds) Tone.getTransport().clear(id);
+    this.metronomeIds = [];
     for (const n of this.nodes.values()) {
       n.voice?.dispose();
       n.kit?.dispose();
@@ -778,32 +813,34 @@ function writeWav(channels: Float32Array[], sampleRate: number): Uint8Array {
   return bytes;
 }
 
-/** 离线渲染成 WAV。返回 16bit 立体声 PCM。 */
+/** 离线渲染成 WAV。返回 16bit 立体声 PCM。曲式与变速按播放管线展开，与实时听一致。 */
 export async function renderWav(score: Score): Promise<Uint8Array> {
-  const spb = 60 / score.tempo;
-  let endBeat = 0;
-  for (const t of score.tracks) for (const n of t.notes) endBeat = Math.max(endBeat, n.start + n.dur);
+  const { view, segs } = playbackPipeline(score);
+  const toSec = beatToSecFn(segs);
   const tail = 2.2; // 留出释音尾巴
-  const duration = Math.max(2, endBeat * spb + tail);
+  const duration = Math.max(2, toSec(view.endBeat) + tail);
   // 采样必须在进 Tone.Offline 之前解码完：离线上下文里没有机会等网络，
   // 拿不到 buffer 的 Sampler 会整轨静音，导出的 WAV 就少了几层。
   await preloadFor(score.tracks.map((t) => t.instrument));
   const buffer = await Tone.Offline(() => {
     const transport = Tone.getTransport();
+    transport.bpm.value = score.tempo;
     // 离线渲染也要过同一条总线：不加的话导出的 WAV 是没压缩、没混响、可能
     // 削波的干声，和用户在应用里听到的完全不是一个东西。
     const bus = new MixBus();
-    const nodes: TrackNode[] = score.tracks.map((t) => makeNode(t, bus.input));
-    const audible = new Set(audibleTracks(score).map((t) => t.id));
-    score.tracks.forEach((track) => {
+    const expanded: Score = { ...score, tracks: view.tracks, tempoMap: view.tempoMap.length > 0 ? view.tempoMap : undefined };
+    const nodes: TrackNode[] = expanded.tracks.map((t) => makeNode(t, bus.input));
+    const audible = new Set(audibleTracks(expanded).map((t) => t.id));
+    expanded.tracks.forEach((track) => {
       const node = nodes.find((n) => n.trackId === track.id);
       if (!node || !audible.has(track.id)) return;
-      for (const ev of eventsOf(track)) {
+      for (const ev of playableEvents(track.notes)) {
+        const startSec = toSec(ev.beat);
+        const durSec = Math.max(0.04, toSec(ev.beat + ev.dur) - startSec);
         transport.schedule((time) => {
-          const dur = Math.max(0.05, ev.durBeats * spb);
-          if (node.kit) node.kit.trigger(time, ev.pitch, dur, ev.vel);
-          else node.voice?.triggerAttackRelease(midiToFreq(ev.pitch), dur, time, velocityGain(ev.vel));
-        }, ev.beat * spb);
+          if (node.kit) node.kit.trigger(time, ev.pitch, durSec, ev.vel);
+          else node.voice?.triggerAttackRelease(midiToFreq(ev.pitch), durSec, time, velocityGain(ev.vel));
+        }, startSec);
       }
     });
     transport.start(0);

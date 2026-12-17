@@ -35,6 +35,19 @@
 
 Tone.js 实时播放（走带条支持上/下一小节、循环、节拍器、BPM 微调），也能 `Tone.Offline` 离线渲染成 WAV——渲染用的是同一条信号链和同一批采样，不是另一套近似实现。
 
+## 全量曲谱协议（v2）
+
+0.2.0 把工程格式升级到 `v: 2`，目标是"随便构造什么曲谱都能记下来、放出来"。参照 MusicXML 4.0 的语义全集定的字段，播放哲学取自 MIDI：**记谱写"怎么记"，播放前展开成"怎么响"**。
+
+- **曲式**：反复段（带次数）、跳房子、D.C. / D.S.（含 al Coda）、Fine、Segno / Coda / To Coda
+- **时间**：变速表（任意拍点变 BPM）、变拍/转调表（任意小节换拍号换调）
+- **记号**：和弦记号、声部（1-4）、连音（3:2 / 5:4 / …）、倚音、圆滑线、装饰音（颤音 / 波音 / 回音）、歌词
+- **音色**：GM 128 音色全表，每轨任意 program；发声仍是"6 套真实采样 + 合成回退"双层
+
+播放层（`src/core/arrange.ts`）把上面这些一次性展开成线性时间轴——反复复制、跳房子过滤、D.C. 跳回、装饰音展开成真的音串。展开是纯函数，可以单测；展开结果同时喂给实时播放、离线渲染 WAV 和 MIDI 导出，三处共享一条路，不会出现"播放一个样、导出另一个样"。
+
+右侧「构建」面板把这些全部变成按钮：GM 音色任选、曲式记号落在播放头所在小节（带展开后演奏顺序预览）、插小节换拍号、变速点、和弦记号。
+
 ## AI 只做一件事：把话变成谱
 
 中间语言选 **ABC 记谱法**，不选 MusicXML：一首 32 小节的小品 ABC 约 400 token，MusicXML 要 6000+，而且 LLM 写 ABC 的语法准确率明显更高、出错时人能指着第 3 小节说"这个记号不对"。
@@ -80,30 +93,33 @@ Tone.js 实时播放（走带条支持上/下一小节、循环、节拍器、BP
 | 方向 | 格式 | 说明 |
 | --- | --- | --- |
 | 读 | `.abc` `.musicxml` `.mid` `.zmusic` | 走原生命令行对话框（Tauri），浏览器里降级成 `<input type=file>` |
-| 写 | `.zmusic`（工程 JSON）`.abc` `.musicxml` `.mid` `.wav` | 工程 JSON 带 `v: 1` 版本号，可进版本库 |
+| 写 | `.zmusic`（工程 JSON）`.abc` `.musicxml` `.mid` `.wav` | 工程 JSON 带 `v: 2` 版本号（读回兼容 `v: 1`），可进版本库 |
 
 `MusicXML` 导出的 `divisions = 12`，钢琴轨用 `<backup>` 写成大谱表，Logic / MuseScore / Dorico 都能直接打开。
 
 ## 工程结构
 
 ```
-src/core/model.ts      乐谱 IR（绝对拍、扁平音符表、pitch:-1 表休止）、校验、序列化
+src/core/model.ts      乐谱 IR（绝对拍、扁平音符表、pitch:-1 表休止）+ v2 全量协议表（变速/变拍/曲式/和弦）、校验、序列化
+src/core/arrange.ts    播放展开层：曲式展开成线性时间轴、变速拍↔秒折算、装饰音展开
+src/core/gm.ts         GM 128 音色全表（16 家族）、family→12 音色族映射
 src/core/theory.ts     调号、音阶、音高拼写（spellPitch）、和弦识别、12 个音色族的音域与 GM program
-src/core/abc.ts        ABC 严格子集读写（含临时升降号的小节记忆）
-src/core/musicxml.ts   MusicXML 4.0 partwise 读写 + xml.ts 里的手写扫描器（不依赖 DOMParser，Node 可跑）
+src/core/abc.ts        ABC 严格子集读写（v2：反复/跳房子/连音/倚音/装饰音/行内变拍变速）
+src/core/musicxml.ts   MusicXML 4.0 partwise 读写（v2：反复/跳房子/曲式/连音/倚音/装饰/声部/歌词）+ xml.ts 里的手写扫描器（不依赖 DOMParser，Node 可跑）
 src/core/jianpu.ts     简谱排版模型
-src/core/midi.ts       MIDI 读写（@tonejs/midi，CJS/ESM 双入口兼容）
+src/core/midi.ts       MIDI 读写（@tonejs/midi，CJS/ESM 双入口兼容；v2 导出展开轨迹 + 变速/变拍表）
 src/core/compose.ts    规则作曲器：5 风格 × 和弦进行 × 动机发展 + 伴奏/低音，确定性随机（同 seed 同结果）
 src/core/ai.ts         OpenAI 兼容链路、ABC 提示词、回复清洗、小节校验
 src/core/curriculum.ts 课程数据：8 章 28 课（讲解 + 每课练习曲 ABC）+ 进度存取
 src/core/practice.ts   跟弹判定内核：Score→Step（和弦合并、按拍分组）、按键状态机、音域自适应
-src/audio/engine.ts    Tone.js 播放引擎 + 离线渲染 WAV
+src/audio/engine.ts    Tone.js 播放引擎（按速度段折算）+ 离线渲染 WAV
 src/ui/views.tsx       五线谱 / 简谱 / 卷帘 / 混音台
+src/ui/builder.tsx     构建面板：GM 音色 / 曲式 / 小节拍号转调 / 变速 / 和弦记号
 src/ui/panels.tsx      AI 面板、乐理面板、检视器
 src/ui/Keyboard.tsx    屏幕琴键（SVG）：目标键脉冲 / 按对闪绿 / 按错抖红
 src/ui/LessonView.tsx  课程视图：目录 + 讲解 + 练习谱 + 琴键判定一屏闭环
 src/state.ts           zustand 唯一真源：撤销栈、脏标记、落盘
-scripts/verify.ts      内核自检：24 个调 × 5 风格 ABC 往返 + MusicXML/MIDI 往返 + 简谱 + 错误定位
+scripts/verify.ts      内核自检：24 个调 × 5 风格 ABC 往返 + MusicXML/MIDI 往返 + 简谱 + v2 全量协议链路 + 错误定位
 ```
 
 ## 命令
@@ -114,8 +130,8 @@ scripts/verify.ts      内核自检：24 个调 × 5 风格 ABC 往返 + MusicXM
 npm install
 npm run dev        # http://localhost:5200
 npm run typecheck  # tsc --noEmit（strict + noUnusedLocals）
-npm test           # 25 条内核单测（node --test，零依赖）
-npm run verify     # 478 项链路断言
+npm test           # 62 条内核单测（node --test，零依赖）
+npm run verify     # 497 项链路断言
 npm run build
 npm run tauri dev  # 桌面壳（单实例、原生对话框、自动更新）
 ```
@@ -129,14 +145,14 @@ npm run tauri dev  # 桌面壳（单实例、原生对话框、自动更新）
 - 窗口窄于 1180px 时右面板默认收起（`?view=jianpu` 之类的深链仍能直达简谱视图）
 - 有未保存改动时关窗会先问一次，不会默默丢掉
 
-## 诚实边界（v0.1.0）
+## 诚实边界（v0.2.0）
 
-- 谱面是**只读排版 + 卷帘编辑**：还不能在五线谱上直接拖音符，也不能输入歌词、装饰音、连音记号之外的记号
-- 复调/多声部在同一轨内按和弦处理，没有独立的声部层
+- 谱面是**只读排版 + 卷帘编辑**：还不能在五线谱上直接拖音符（歌词、装饰音、连音、声部已可在检视器/构建面板输入）
+- 反复、跳房子、D.C./D.S.、变速、变拍、连音、倚音、装饰音、GM 128 音色已进协议（本轮新增）；**抖动（tremolo）、刮奏（glissando）、移调乐器、中古调式仍未支持**
+- 复调同一轨内仍按"多声部字段 + 和弦"表达，五线谱视图对多声部的排版是 abcjs 的能力上限
 - **采样是单层的**：每个音只有一种力度录音，轻按重按靠音量缩放，不是多层采样
   （真钢琴的 pp 和 ff 是不同力度击弦录的，音色本身不一样）。也不支持踏板、
-  连击同音的重新采样
-- 只支持大调 / 小调，没有中古调式、移调乐器、反复与跳房子
+  连击同音的重新采样；128 音色里只有 6 族是真实采样，其余合成回退
 - AI 需要你自己填 Key（产品版会内置额度）；本地算法作曲是"能听、结构完整"的水平，不是作曲家
 - **课程只到"能弹完《欢乐颂》双手版"这个水平**：没有音频识别（判断的是你按了哪个键，不是你弹的音量/踏板）、没有左右手分开的手型矫正、没有指法编号强制校验、没有节拍器之外的节拍训练；判定是"音高 + 时值对不对"，不是"音乐性好不好"
 - 课程进度只存在本机 `localStorage`，换设备/清缓存就没了，没有云同步

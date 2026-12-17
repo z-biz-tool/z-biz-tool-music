@@ -11,6 +11,7 @@ import { DeleteOutlined, PauseCircleOutlined, PlayCircleOutlined, PlusOutlined }
 import {
   beatsPerMeasure,
   measureCount,
+  measureTable,
   pitchName,
   scoreEnd,
   type InstrumentId,
@@ -19,7 +20,8 @@ import {
 } from "../core/model.ts";
 import { buildJianpu, chordWidth, type JianpuChord, type JianpuMeasure } from "../core/jianpu.ts";
 import { toAbc } from "../core/abc.ts";
-import { INSTRUMENTS, instrumentSpec } from "../core/theory.ts";
+import { gmLabel } from "../core/gm.ts";
+import { INSTRUMENTS } from "../core/theory.ts";
 
 /* ============================================================== 五线谱 */
 
@@ -587,9 +589,8 @@ export function PianoRoll({ score, trackId, selected, beat, snap, onSelect, onAd
     null,
   );
 
-  const bars = measureCount(score);
-  const bpmBeats = beatsPerMeasure(score);
-  const totalBeats = Math.max(bars * bpmBeats, 4);
+  const barSpans = useMemo(() => measureTable(score), [score]);
+  const totalBeats = Math.max(barSpans[barSpans.length - 1].end, 4);
 
   const { lo, hi } = useMemo(() => {
     let l = 127;
@@ -658,24 +659,77 @@ export function PianoRoll({ score, trackId, selected, beat, snap, onSelect, onAd
       }
     }
 
-    // 纵向网格
-    for (let b = 0; b <= totalBeats; b += 0.25) {
-      const x = KEY_GUTTER + b * zoom;
-      const isBar = Math.abs(b % bpmBeats) < 1e-6;
-      const isBeat = Math.abs(b % 1) < 1e-6;
-      ctx.strokeStyle = isBar ? gridBar : isBeat ? gridBeat : gridFine;
-      ctx.lineWidth = isBar ? 1.4 : 1;
+    // 纵向网格：按小节表画，变拍号的小节自然变宽
+    for (let bi = 0; bi < barSpans.length; bi++) {
+      const bar = barSpans[bi];
+      for (let b = bar.start; b < bar.end - 1e-6; b += 0.25) {
+        const x = KEY_GUTTER + b * zoom;
+        const within = b - bar.start;
+        const isBar = Math.abs(within) < 1e-6;
+        const isBeat = Math.abs(within % 1) < 1e-6;
+        ctx.strokeStyle = isBar ? gridBar : isBeat ? gridBeat : gridFine;
+        ctx.lineWidth = isBar ? 1.4 : 1;
+        ctx.beginPath();
+        ctx.moveTo(x, RULER_H);
+        ctx.lineTo(x, height);
+        ctx.stroke();
+      }
+    }
+    {
+      const x = KEY_GUTTER + totalBeats * zoom;
+      ctx.strokeStyle = gridBar;
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.moveTo(x, RULER_H);
       ctx.lineTo(x, height);
       ctx.stroke();
     }
 
-    // 小节号
+    // 小节号 + 拍号/变速/反复/跳房子/和弦标记
     ctx.fillStyle = dark ? "#8f97c0" : "#5d6486";
     ctx.font = "10px system-ui";
-    for (let bar = 0; bar < bars; bar++) {
-      ctx.fillText(String(bar + 1), KEY_GUTTER + bar * bpmBeats * zoom + 3, 14);
+    for (const bar of barSpans) {
+      ctx.fillText(String(bar.index + 1), KEY_GUTTER + bar.start * zoom + 3, 14);
+    }
+    ctx.font = "10px system-ui";
+    for (const bar of barSpans) {
+      const x = KEY_GUTTER + bar.start * zoom;
+      // 拍号变化（非初始拍号才标）
+      if (bar.index > 0 && (bar.time[0] !== barSpans[0].time[0] || bar.time[1] !== barSpans[0].time[1])) {
+        ctx.fillStyle = "#7b9bff";
+        ctx.fillText(`${bar.time[0]}/${bar.time[1]}`, x + 1, 32);
+      }
+      if (bar.index > 0 && (bar.key.tonic !== barSpans[0].key.tonic || bar.key.mode !== barSpans[0].key.mode)) {
+        ctx.fillStyle = "#b388ff";
+        ctx.fillText("K", x + 22, 32);
+      }
+    }
+    for (const t of score.tempoMap ?? []) {
+      const x = KEY_GUTTER + t.beat * zoom;
+      ctx.fillStyle = "#ffc94d";
+      ctx.fillText(`♩=${t.bpm}`, x + 1, 32);
+    }
+    ctx.fillStyle = "#34e8d2";
+    for (const r of score.repeats ?? []) {
+      const sx = KEY_GUTTER + barSpans[Math.min(barSpans.length - 1, r.startBar)].start * zoom;
+      const ex = KEY_GUTTER + (barSpans[Math.min(barSpans.length - 1, r.endBar)].end * zoom - 2);
+      ctx.fillText("|:", sx - 12, 14);
+      ctx.fillText(`:|×${r.count}`, ex - 24, 14);
+    }
+    for (const v of score.voltas ?? []) {
+      const sx = KEY_GUTTER + barSpans[Math.min(barSpans.length - 1, v.startBar)].start * zoom;
+      ctx.fillText(`[${v.numbers.join(",")}`, sx + 1, 45);
+    }
+    for (const c of score.chords ?? []) {
+      const x = KEY_GUTTER + c.beat * zoom;
+      ctx.fillStyle = "#ff8fd0";
+      ctx.fillText(c.name, x + 1, 45);
+      ctx.fillStyle = dark ? "#8f97c0" : "#5d6486";
+    }
+    for (const m of score.markers ?? []) {
+      const sx = KEY_GUTTER + barSpans[Math.min(barSpans.length - 1, m.bar)].start * zoom;
+      ctx.fillStyle = "#5ad67d";
+      ctx.fillText({ segno: "§", coda: "𝄌", toCoda: "To𝄌" }[m.kind], sx + 1, 14);
     }
 
     // 键盘侧栏
@@ -691,7 +745,7 @@ export function PianoRoll({ score, trackId, selected, beat, snap, onSelect, onAd
       }
     }
 
-    // 音符
+    // 音符：倚音画成细条，装饰音上方加记号
     score.tracks.forEach((track) => {
       const isActive = track.id === trackId;
       for (const n of track.notes) {
@@ -700,13 +754,18 @@ export function PianoRoll({ score, trackId, selected, beat, snap, onSelect, onAd
         const d = draft && draft.id === n.id ? { ...n, start: draft.start, pitch: draft.pitch } : n;
         const x = KEY_GUTTER + d.start * zoom;
         const y = RULER_H + (hi - d.pitch) * ROLL_ROW;
-        const w = Math.max(3, d.dur * zoom - 1);
-        ctx.globalAlpha = isActive ? 1 : 0.32;
+        const w = n.grace ? 5 : Math.max(3, d.dur * zoom - 1);
+        ctx.globalAlpha = isActive ? (n.grace ? 0.75 : 1) : 0.32;
         ctx.fillStyle = track.color;
         ctx.beginPath();
         const r = 2.5;
         ctx.roundRect(x, y + 1, w, ROLL_ROW - 2, r);
         ctx.fill();
+        if (n.orn) {
+          ctx.fillStyle = dark ? "#ffd9a0" : "#b06a00";
+          ctx.font = "9px system-ui";
+          ctx.fillText({ trill: "tr", mordent: "〜", turn: "↷" }[n.orn], x, y - 1);
+        }
         if (selectedSet.has(n.id)) {
           ctx.globalAlpha = 1;
           ctx.strokeStyle = "#ffffff";
@@ -725,7 +784,7 @@ export function PianoRoll({ score, trackId, selected, beat, snap, onSelect, onAd
     ctx.moveTo(px, RULER_H);
     ctx.lineTo(px, height);
     ctx.stroke();
-  }, [score, trackId, selectedSet, beat, zoom, lo, hi, width, height, rows, totalBeats, bpmBeats, bars, draft]);
+  }, [score, trackId, selectedSet, beat, zoom, lo, hi, width, height, rows, totalBeats, barSpans, draft]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -864,7 +923,6 @@ export function MixerView({
         <Empty description="还没有轨道" />
       ) : (
         score.tracks.map((t) => {
-          const spec = instrumentSpec(t.instrument);
           const confirming = pendingRemove === t.id;
           return (
             <div
@@ -878,7 +936,7 @@ export function MixerView({
                 <span className="mu-dot" style={{ background: t.color }} />
                 <span className="mu-track-name">{t.name}</span>
                 <Tag style={{ marginInlineEnd: 0 }} color={t.mute ? "default" : "blue"}>
-                  {spec.label}
+                  {gmLabel(t.program)}
                 </Tag>
                 <Tooltip title={t.solo ? "取消独奏" : "独奏"}>
                   <Button
@@ -1010,7 +1068,7 @@ export function TrackList({
               {t.solo && <Tag color="blue">独奏</Tag>}
             </div>
             <div className="mu-track-meta">
-              {instrumentSpec(t.instrument).label} · {t.notes.filter((n) => n.pitch >= 0).length} 音
+              {gmLabel(t.program)} · {t.notes.filter((n) => n.pitch >= 0).length} 音
             </div>
           </div>
         ))}

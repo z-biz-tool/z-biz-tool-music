@@ -47,7 +47,14 @@ import {
   BookOutlined,
 } from "@ant-design/icons";
 import { toAbc } from "./core/abc.ts";
-import { beatsPerMeasure, measureCount, scoreEnd, serializeScore, type InstrumentId, type Score } from "./core/model.ts";
+import {
+  beatsPerMeasure,
+  measureCount,
+  serializeScore,
+  type InstrumentId,
+  type Score,
+} from "./core/model.ts";
+import { expandForPlayback } from "./core/arrange.ts";
 import { useStore, type ViewMode } from "./state.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -55,6 +62,7 @@ import { startDeepLinkReceiver, ZBIZ_TAKE_PENDING } from "z-biz-tool-shared/prot
 import { resolveMusicDeepLink, type HandoffItem } from "./_shared/deepLink";
 import { JianpuView, MixerView, PianoRoll, StaffView, TrackList } from "./ui/views.tsx";
 import { AiPanel, InspectorPanel, TheoryPanel } from "./ui/panels.tsx";
+import { BuilderPanel } from "./ui/builder.tsx";
 import LessonView from "./ui/LessonView.tsx";
 import Transport from "./ui/Transport.tsx";
 import {
@@ -78,19 +86,34 @@ const VIEWS: { value: ViewMode; label: string; icon: React.ReactNode }[] = [
 
 /** 结构指纹：只有它变了才重建音色节点；音量/声像变化不算 */
 function structureSig(score: ReturnType<typeof useStore.getState>["score"]): string {
+  const v2Sig = JSON.stringify([
+    score.tempoMap ?? [],
+    score.sigChanges ?? [],
+    score.repeats ?? [],
+    score.voltas ?? [],
+    score.jumps ?? [],
+    score.markers ?? [],
+    score.chords ?? [],
+  ]);
   return [
     score.tempo,
     score.time.join("/"),
+    v2Sig,
     score.tracks
       .map(
         (t) =>
-          `${t.id}#${t.notes.length}#${t.mute ? 1 : 0}${t.solo ? 1 : 0}#${t.notes.reduce(
-            (a, n) => a + n.pitch + n.start * 7 + n.dur * 13,
+          `${t.id}#${t.program}#${t.notes.length}#${t.mute ? 1 : 0}${t.solo ? 1 : 0}#${t.notes.reduce(
+            (a, n) => a + n.pitch + n.start * 7 + n.dur * 13 + (n.orn ? 3 : 0) + (n.grace ? 5 : 0),
             0,
           )}`,
       )
       .join("|"),
   ].join("~");
+}
+
+/** 播放与循环都按展开视图算长度（反复/D.C. 展开后的实际长度） */
+function playbackEnd(score: Score): number {
+  return expandForPlayback(score).endBeat;
 }
 
 export default function App() {
@@ -182,7 +205,7 @@ export default function App() {
   useEffect(() => {
     const eng = engineRef.current;
     if (!eng) return;
-    const total = Math.max(beatsPerMeasure(score), scoreEnd(score));
+    const total = Math.max(beatsPerMeasure(score), playbackEnd(score));
     if (settings.loop) eng.setLoop(0, total);
     else eng.setLoop(0, null);
   }, [settings.loop, score]);
@@ -207,7 +230,7 @@ export default function App() {
         eng.pause();
         return;
       }
-      const total = Math.max(beatsPerMeasure(st.score), scoreEnd(st.score));
+      const total = Math.max(beatsPerMeasure(st.score), playbackEnd(st.score));
       const from = st.beat >= total - 0.01 ? 0 : st.beat;
       eng.setMetronome(st.settings.metronome);
       eng.setLoop(0, st.settings.loop ? total : null);
@@ -621,9 +644,10 @@ export default function App() {
             <aside className="mu-right" data-collapsed={!rightOpen}>
               <Tabs
                 size="small"
-                defaultActiveKey="ai"
+                defaultActiveKey="build"
                 style={{ padding: "0 10px" }}
                 items={[
+                  { key: "build", label: <span><SlidersOutlined /> 构建</span>, children: <BuilderPanel /> },
                   { key: "ai", label: <span><RobotOutlined /> 作曲</span>, children: <AiPanel /> },
                   { key: "theory", label: <span><SoundOutlined /> 乐理</span>, children: <TheoryPanel /> },
                   {
@@ -649,7 +673,7 @@ export default function App() {
             onTempo={(bpm) => store.setTempo(bpm)}
             onMetronome={(on) => store.setSettings({ metronome: on })}
             onLoop={(on) => {
-              const total = Math.max(beatsPerMeasure(score), scoreEnd(score));
+              const total = Math.max(beatsPerMeasure(score), playbackEnd(score));
               store.setSettings({ loop: on ? { from: 0, to: total } : null });
             }}
             disabled={view === "lesson"}

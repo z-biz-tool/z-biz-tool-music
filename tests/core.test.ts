@@ -22,6 +22,7 @@ import {
   scoreEnd,
   serializeScore,
   splitByMeasure,
+  measureTable,
   type Score,
 } from "../src/core/model.ts";
 import { abcLengthOf, abcPitchOf, chordGroups, parseAbc, roundTripCheck, splitAtBarlines, toAbc } from "../src/core/abc.ts";
@@ -54,12 +55,30 @@ test("IR：音名与 MIDI 互转", () => {
 
 test("IR：parseScore 拒绝坏数据并给出可读原因", () => {
   assert.throws(() => parseScore(null), MusicError);
-  assert.throws(() => parseScore({ v: 2 }), /版本不支持/);
+  assert.throws(() => parseScore({ v: 3 }), /版本不支持/);
   assert.throws(() => parseScore({ v: 1, time: [0, 4], tracks: [] }), /拍号/);
   assert.throws(
     () => parseScore({ v: 1, time: [4, 4], tempo: 88, tracks: [{ notes: [{ start: -1, dur: 1, pitch: 60 }] }] }),
     /start 非法/,
   );
+});
+
+test("IR：v1 工程直接升级为 v2（新字段空缺）", () => {
+  const v1 = {
+    v: 1,
+    title: "旧工程",
+    key: { tonic: 2, mode: "major" },
+    time: [3, 4],
+    tempo: 100,
+    tracks: [{ id: "t1", name: "轨", instrument: "piano", notes: [{ id: "n1", start: 0, dur: 1, pitch: 60 }] }],
+  };
+  const s = parseScore(v1);
+  assert.equal(s.v, 2);
+  assert.equal(s.title, "旧工程");
+  assert.equal(s.tracks[0].notes[0].pitch, 60);
+  assert.equal(s.tempoMap, undefined);
+  const text = serializeScore(s);
+  assert.ok(text.includes('"v": 2'), "序列化写 v2 版本号");
 });
 
 test("IR：序列化后可原样读回", () => {
@@ -120,7 +139,7 @@ test("ABC：和弦分组只合并同时值的音", () => {
 
 test("ABC：跨小节的音会被切开并连起来", () => {
   const notes = [newNote({ start: 3, dur: 2, pitch: 60 })];
-  const segs = splitAtBarlines(notes, 4);
+  const segs = splitAtBarlines(notes, [0, 4, 8, 12]);
   assert.equal(segs.length, 2);
   assert.equal(segs[0].dur, 1);
   assert.equal(segs[1].start, 4);
@@ -153,7 +172,61 @@ test("ABC：同小节临时升降号沿用，过小节线清零", () => {
 
 test("ABC：语法错误指到具体小节", () => {
   assert.throws(() => parseAbc("X:1\nM:4/4\nL:1/4\nK:C\nC D E | H |", "t"), /第 2 小节/);
-  assert.throws(() => parseAbc("X:1\nM:4/4\nL:1/4\nK:C\n{AB}c4 |", "t"), /装饰音/);
+  assert.throws(() => parseAbc("X:1\nM:4/4\nL:1/4\nK:C\nC4 | > c4 |", "t"), /破碎节奏/);
+  assert.throws(() => parseAbc("X:1\nM:4/4\nL:1/4\nK:C\nC & D |", "t"), /多声部/);
+});
+
+test("ABC：v2 记号能读（倚音/装饰/连音/和弦记号/行内变速变拍）", () => {
+  const { score, warnings } = parseAbc(
+    "X:1\nT:t\nM:4/4\nL:1/4\nK:C\n{cd}C !trill!D (3EFG | \"Am\"A2 {B}c z | [M:3/4] [Q:1/4=120] C3 |",
+    "t",
+  );
+  assert.equal(warnings.length, 0, warnings.join(";"));
+  const notes = score.tracks[0].notes;
+  const grace = notes.filter((n) => n.grace);
+  assert.equal(grace.length, 3, "倚音不占时值");
+  assert.deepEqual(grace.map((n) => n.start), [0, 0, 6], "倚音起点挂在主音上");
+  const trill = notes.find((n) => n.orn === "trill");
+  assert.ok(trill, "颤音记号落在 D 上");
+  const tuplets = notes.filter((n) => n.tuplet);
+  assert.equal(tuplets.length, 3, "三连音三个音");
+  assert.ok(Math.abs(tuplets.reduce((a, n) => a + n.dur, 0) - 2) < 1e-6, "三连音共占两拍（三个四分音符的空间）");
+  assert.deepEqual(score.chords, [{ beat: 4, name: "Am" }]);
+  assert.deepEqual(score.tempoMap, [{ beat: 8, bpm: 120 }]);
+  assert.deepEqual(score.sigChanges, [{ beat: 8, time: [3, 4] }]);
+  assert.equal(measureTable(score).length, 3, "4/4 两小节 + 3/4 一小节");
+});
+
+test("ABC：反复与跳房子能读", () => {
+  const { score, warnings } = parseAbc(
+    "X:1\nT:t\nM:4/4\nL:1/4\nK:C\n|: C4 | [1 D4 :| [2 E4 | F4 |]",
+    "t",
+  );
+  assert.equal(warnings.length, 0, warnings.join(";"));
+  assert.deepEqual(score.repeats, [{ startBar: 0, endBar: 1, count: 2 }]);
+  assert.equal(score.voltas?.length, 2);
+  assert.deepEqual(score.voltas?.[0], { startBar: 1, endBar: 1, numbers: [1] });
+  assert.deepEqual(score.voltas?.[1], { startBar: 2, endBar: 2, numbers: [2] });
+});
+
+test("ABC：v2 记号能写回去（导出→回读一致）", () => {
+  const source = parseAbc(
+    "X:1\nT:t\nM:4/4\nL:1/4\nK:C\n{cd}C !trill!D (3EFG | \"Am\"A2 z2 | [M:3/4] [Q:1/4=120] C3 | C3 |]",
+    "t",
+  ).score;
+  const back = parseAbc(toAbc(source), source.title);
+  assert.equal(back.warnings.length, 0, back.warnings.join(";"));
+  const flat = (s: typeof source) =>
+    s.tracks[0].notes
+      .filter((n) => n.pitch >= 0)
+      .map((n) => `${n.start.toFixed(2)}:${n.dur.toFixed(2)}:${n.pitch}:${n.grace ? "g" : ""}${n.orn ?? ""}`)
+      .join(",");
+  assert.equal(flat(back.score), flat(source), "音符的拍位/时值/倚音/装饰全部带回");
+  assert.deepEqual(back.score.chords, source.chords, "和弦记号带回");
+  assert.deepEqual(back.score.tempoMap, source.tempoMap, "变速点带回");
+  assert.deepEqual(back.score.sigChanges, source.sigChanges, "变拍点带回");
+  const tupletBack = back.score.tracks[0].notes.filter((n) => n.tuplet);
+  assert.equal(tupletBack.length, 3, "连音比例带回");
 });
 
 test("ABC：休止与和弦能读", () => {
@@ -215,7 +288,7 @@ test("简谱：示例工程每小节都有内容，音数与五线谱一致", ()
   const layout = buildJianpu(s, 0);
   assert.equal(layout.measures.length, measureCount(s));
   const tokens = layout.measures.flatMap((m) => m.chords.flatMap((c) => c.tokens));
-  assert.equal(tokens.length, splitAtBarlines(s.tracks[0].notes, beatsPerMeasure(s)).length);
+  assert.equal(tokens.length, splitAtBarlines(s.tracks[0].notes, measureTable(s).map((b) => b.start)).length);
   assert.ok(tokens.every((t) => Math.abs(t.octaveDots) <= 2), "示例的音域不该出现三个八度点");
 });
 

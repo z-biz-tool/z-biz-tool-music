@@ -43,7 +43,7 @@ import {
   generateFromMessages,
 } from "../core/ai.ts";
 import { STYLES, chordTimeline, compose, styleSpec, vary, type StyleId } from "../core/compose.ts";
-import { beatsPerMeasure, measureCount, pitchName, type KeySig } from "../core/model.ts";
+import { beatsPerMeasure, measureCount, pitchName, type KeySig, type Note } from "../core/model.ts";
 import { keyLabel, scalePitchClasses } from "../core/theory.ts";
 
 const KEYS: { label: string; value: string }[] = [
@@ -504,11 +504,40 @@ export function TheoryPanel() {
 
 /* =============================================================== 属性检查 */
 
+const TUPLETS: { label: string; ratio: [number, number] }[] = [
+  { label: "三连音 3:2", ratio: [3, 2] },
+  { label: "五连音 5:4", ratio: [5, 4] },
+  { label: "六连音 6:4", ratio: [6, 4] },
+  { label: "七连音 7:4", ratio: [7, 4] },
+  { label: "二连音 2:3", ratio: [2, 3] },
+  { label: "四连音 4:3", ratio: [4, 3] },
+];
+
+const ARTS: { value: string; label: string }[] = [
+  { value: "", label: "无奏法" },
+  { value: "staccato", label: "断音 ·" },
+  { value: "accent", label: "重音 >" },
+  { value: "tenuto", label: "保持 —" },
+  { value: "fermata", label: "延长 𝄐" },
+];
+
+const DYNS: { value: string; label: string }[] = [
+  { value: "", label: "无力度记号" },
+  { value: "pp", label: "pp 很弱" },
+  { value: "p", label: "p 弱" },
+  { value: "mp", label: "mp 中弱" },
+  { value: "mf", label: "mf 中强" },
+  { value: "f", label: "f 强" },
+  { value: "ff", label: "ff 很强" },
+];
+
 export function InspectorPanel() {
   const score = useStore((s) => s.score);
   const selected = useStore((s) => s.selected);
   const trackId = useStore((s) => s.trackId);
   const updateNote = useStore((s) => s.updateNote);
+  const expandTuplet = useStore((s) => s.expandTuplet);
+  const toggleSlur = useStore((s) => s.toggleSlur);
   const deleteSelected = useStore((s) => s.deleteSelected);
   const setTitle = useStore((s) => s.setTitle);
 
@@ -613,12 +642,77 @@ export function InspectorPanel() {
               onChange={(v) => updateNote(trackId, one.id, { vel: v })}
             />
           </div>
-          <Space>
-            <Tooltip title="与下一个同音高的音连线，播放时不重触发">
+
+          <Divider style={{ margin: "2px 0" }} />
+          <div className="mu-hint">记谱修饰（v2 全量记号）</div>
+          <Space wrap size={4}>
+            <Tooltip title="与下一个同音高的音相连（播放不重触发）">
               <Button size="small" onClick={() => updateNote(trackId, one.id, { tie: !one.tie })}>
-                {one.tie ? "取消连音线" : "加连音线"}
+                {one.tie ? "取消连音线" : "连音线"}
               </Button>
             </Tooltip>
+            <Tooltip title="倚音不占时值：把它放到主音前面一点，播放时会压成极短的一下">
+              <Button size="small" onClick={() => updateNote(trackId, one.id, { grace: !one.grace })}>
+                {one.grace ? "取消倚音" : "倚音"}
+              </Button>
+            </Tooltip>
+            {(["trill", "mordent", "turn"] as const).map((o) => (
+              <Tooltip
+                key={o}
+                title={{ trill: "颤音：与上方大二度交替", mordent: "波音：下助音快速带回", turn: "回音：上-本-下-本" }[o]}
+              >
+                <Button size="small" onClick={() => updateNote(trackId, one.id, { orn: one.orn === o ? undefined : o })}>
+                  {{ trill: "颤音 tr", mordent: "波音", turn: "回音" }[o]}
+                </Button>
+              </Tooltip>
+            ))}
+            <Tooltip title="和下一个音连成一条圆滑线（五线谱画弧、MusicXML 写 slur）">
+              <Button size="small" onClick={() => toggleSlur(trackId, one.id)}>
+                圆滑线→
+              </Button>
+            </Tooltip>
+          </Space>
+          <Space wrap size={4}>
+            {TUPLETS.map((t) => (
+              <Tooltip key={t.label} title="把这个音的时值等分成 n 份，变成一组连音">
+                <Button size="small" onClick={() => expandTuplet(trackId, one.id, t.ratio)}>
+                  {t.label}
+                </Button>
+              </Tooltip>
+            ))}
+          </Space>
+          <Space wrap size={4}>
+            <Select
+              size="small"
+              style={{ width: 116 }}
+              value={one.art ?? ""}
+              onChange={(v) => updateNote(trackId, one.id, { art: (v || undefined) as Note["art"] })}
+              options={ARTS}
+            />
+            <Select
+              size="small"
+              style={{ width: 128 }}
+              value={one.dyn ?? ""}
+              onChange={(v) => updateNote(trackId, one.id, { dyn: (v || undefined) as Note["dyn"] })}
+              options={DYNS}
+            />
+            <Select
+              size="small"
+              style={{ width: 90 }}
+              value={one.voice ?? 1}
+              onChange={(v) => updateNote(trackId, one.id, { voice: v === 1 ? undefined : v })}
+              options={[1, 2, 3, 4].map((v) => ({ value: v, label: `声部 ${v}` }))}
+            />
+          </Space>
+          <div>
+            <div className="mu-hint">歌词（随 MusicXML / 工程文件保存）</div>
+            <Input
+              value={one.lyric ?? ""}
+              placeholder="一个字或一个音节"
+              onChange={(e) => updateNote(trackId, one.id, { lyric: e.target.value || undefined })}
+            />
+          </div>
+          <Space>
             <Button size="small" danger icon={<DeleteOutlined />} onClick={deleteSelected}>
               删除音符
             </Button>

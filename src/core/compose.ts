@@ -341,7 +341,7 @@ export function compose(opts: ComposeOptions): Score {
 
   const chordLine = [...new Set(chords.map((c) => chordLabel(c, key.tonic === 5 || key.tonic === 10)))].join(" - ");
   return {
-    v: 1,
+    v: 2,
     title: opts.title ?? `${spec.label} · ${chordLine}`,
     subtitle: `${progName.name}｜${bars} 小节`,
     composer: "MuseLab 本地算法",

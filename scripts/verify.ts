@@ -8,7 +8,8 @@
  * 全绿才允许发版（lead 的收口口径：typecheck + test + build + verify）。
  */
 
-import { MusicError, beatsPerMeasure, measureCount, parseScore, scoreEnd, serializeScore, type Score } from "../src/core/model.ts";
+import { MusicError, measureCount, measureTable, parseScore, scoreEnd, serializeScore, type Score } from "../src/core/model.ts";
+import { playbackPipeline } from "../src/core/arrange.ts";
 import { parseAbc, roundTripCheck, splitAtBarlines, toAbc } from "../src/core/abc.ts";
 import { fromMusicXml, toMusicXml } from "../src/core/musicxml.ts";
 import { fromMidiBytes, toMidiBytes } from "../src/core/midi.ts";
@@ -150,7 +151,7 @@ console.log("\n[5] 简谱排版模型");
     const s = compose({ brief: "自检", style: style.id, key: { tonic: 7, mode: "major" }, bars: 4, tempo: 80, seed: 3, withBand: true });
     for (let ti = 0; ti < s.tracks.length; ti++) {
       const layout = buildJianpu(s, ti);
-      const segs = splitAtBarlines(s.tracks[ti].notes, beatsPerMeasure(s));
+      const segs = splitAtBarlines(s.tracks[ti].notes, measureTable(s).map((b) => b.start));
       // 一个"段"就是谱面上一个纵列（和弦算一段），所以比段数而不是比记号数
       const chords = layout.measures.flatMap((m) => m.chords);
       const tokens = chords.flatMap((c) => c.tokens);
@@ -216,8 +217,93 @@ console.log("\n[9] 工程序列化");
   const text = serializeScore(s);
   const back = parseScore(JSON.parse(text));
   eq(timingMultiset(back), timingMultiset(s), "工程 JSON 往返一致");
-  ok(text.includes('"v": 1'), "工程文件带格式版本号");
+  ok(text.includes('"v": 2'), "工程文件带格式版本号");
   ok(!text.includes("apiKey"), "工程文件里不含任何 API Key 字段");
+}
+
+/* ----------------------------------------------------- v2 全量协议链路 */
+console.log("\n[10] v2 全量协议：变速/变拍/曲式/装饰 → 展开 → 三通道往返");
+{
+  // 在示例工程上加全套 v2 记号，走"播放管线展开"与"三个导出通道"各一遍
+  const base = demoScore();
+  const v2score: Score = {
+    ...base,
+    tempoMap: [{ beat: 8, bpm: 140 }],
+    sigChanges: [{ beat: 8, time: [3, 4] }],
+    chords: [{ beat: 0, name: "C" }, { beat: 4, name: "G7" }],
+    repeats: [{ startBar: 0, endBar: 1, count: 2 }],
+    voltas: [{ startBar: 1, endBar: 1, numbers: [1] }],
+    jumps: [{ bar: 3, kind: "dc" }],
+    markers: [{ bar: 0, kind: "segno" }],
+    tracks: base.tracks.map((t, ti) =>
+      ti === 0
+        ? {
+            ...t,
+            // 第 3 小节（3/4 的第一小节）整体重写成一串带修饰的音：
+            // 倚音 → 颤音 → 三连音（完整 3 个）→ 休止。不能把修饰音直接叠在
+            // 原有旋律上——轨道内时间重叠是 ABC/五线谱表达不了的输入。
+            notes: [
+              ...t.notes.filter((n) => !(n.start >= 8 - 1e-9 && n.start < 11 - 1e-9)),
+              { ...t.notes[0], id: "vx-grace", start: 8, dur: 0.25, grace: true },
+              { ...t.notes[1], id: "vx-trill", start: 8.25, dur: 0.75, orn: "trill" as const },
+              { ...t.notes[2], id: "vx-tup", start: 9, dur: 1 / 3, tuplet: [3, 2] as [number, number] },
+              { ...t.notes[3], id: "vx-tup2", start: 9 + 1 / 3, dur: 1 / 3, tuplet: [3, 2] as [number, number] },
+              { ...t.notes[0], id: "vx-tup3", start: 9 + 2 / 3, dur: 1 / 3, tuplet: [3, 2] as [number, number] },
+              { ...t.notes[1], id: "vx-rest", start: 10, dur: 1, pitch: -1 },
+            ],
+          }
+        : t,
+    ),
+  };
+
+  // 展开层：反复生效、装饰音展开、变速段存在
+  // D.C. 会把 0-3 小节整段重走一遍，落在被重复区域的变速点/装饰音都会翻倍
+  const { view, segs } = playbackPipeline(v2score);
+  ok(view.playedBars.length > measureCount(v2score), `反复展开后小节更多（${view.playedBars.length} > ${measureCount(v2score)}）`);
+  const bar8visits = view.playedBars.filter((b) => b === 2).length;
+  ok(segs.length === 1 + bar8visits, `变速表按展开复制成 ${1 + bar8visits} 段（实际 ${segs.length}）`);
+  const trillEvents = view.tracks[0].notes.filter((n) => n.orn === "trill").length;
+  ok(trillEvents === bar8visits, `装饰音随展开复制 ×${bar8visits}（实际 ${trillEvents}）`);
+  const playEvents = v2score.tracks[0].notes.filter((n) => n.orn === "trill");
+  ok(playEvents.length === 1, "原谱不被展开修改");
+
+  // 序列化层：全字段 roundtrip
+  const v2back = parseScore(JSON.parse(serializeScore(v2score)));
+  eq(v2back.tempoMap, v2score.tempoMap, "变速表 roundtrip");
+  eq(v2back.sigChanges, v2score.sigChanges, "变拍/变调表 roundtrip");
+  eq(v2back.repeats, v2score.repeats, "反复表 roundtrip");
+  eq(v2back.chords?.map((c) => c.name) ?? [], (v2score.chords ?? []).map((c) => c.name), "和弦记号 roundtrip");
+
+  // MusicXML 通道
+  const xml = toMusicXml(v2score);
+  ok(xml.includes('<repeat direction="forward"/>'), "MusicXML 有反复起点");
+  ok(xml.includes("dacapo"), "MusicXML 有 D.C.");
+  const xmlBack = fromMusicXml(xml);
+  ok((xmlBack.score.repeats?.length ?? 0) > 0, "MusicXML 反复带回");
+  ok((xmlBack.score.chords?.length ?? 0) >= 2, "MusicXML 和弦带回");
+
+  // ABC 通道
+  const r = roundTripCheck(v2score);
+  ok(r.ok, `ABC 往返（${r.error ?? "ok"}）`);
+  const abcBack = parseAbc(toAbc(v2score), "t");
+  ok(abcBack.warnings.length === 0, `ABC 回读无告警（${abcBack.warnings.join(";")}）`);
+  ok((abcBack.score.jumps?.length ?? 0) > 0, "ABC 曲式记号带回");
+
+  // MIDI 通道：展开后的轨迹 + 变速表
+  const { fromMidiBytes, toMidiBytes } = await import("../src/core/midi.ts");
+  const midiBack = fromMidiBytes(toMidiBytes(v2score));
+  ok(midiBack.score.tempoMap?.some((c) => c.bpm === 140) ?? false, "MIDI 变速点带回");
+  const midiLen = midiBack.score.tracks.reduce((a, t) => Math.max(a, ...t.notes.map((n) => n.start + n.dur)), 0);
+  const plainLen = v2score.tracks.reduce((a, t) => Math.max(a, ...t.notes.map((n) => n.start + n.dur)), 0);
+  ok(midiLen > plainLen, `MIDI 导出的是展开轨迹（${midiLen} > ${plainLen}）`);
+
+  // 简谱层：变拍谱也能排
+  const jp = buildJianpu(v2score, 0);
+  ok(jp.measures.length === measureCount(v2score), "简谱小节数与小节表一致");
+
+  // GM 表
+  const { GM_INSTRUMENTS } = await import("../src/core/gm.ts");
+  ok(GM_INSTRUMENTS.length === 128, "GM 128 音色齐");
 }
 
 console.log("\n" + "=".repeat(48));

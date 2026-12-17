@@ -12,7 +12,7 @@ import {
   beatsPerMeasure,
   cloneScore,
   emptyScore,
-  measureCount,
+  measureTable,
   newNote,
   newTrack,
   parseScore,
@@ -20,13 +20,24 @@ import {
   sortNotes,
   trackColor,
   uid,
+  type Bar,
+  type ChordMark,
   type Clef,
   type InstrumentId,
+  type Jump,
+  type JumpKind,
   type KeySig,
+  type Marker,
+  type MarkerKind,
   type Note,
+  type RepeatRange,
   type Score,
+  type SigChange,
+  type TempoChange,
   type Track,
+  type VoltaRange,
 } from "./core/model.ts";
+import { familyInstrument, gmLabel } from "./core/gm.ts";
 import { DEFAULT_PROVIDER, type AiProvider } from "./core/ai.ts";
 import { instrumentSpec } from "./core/theory.ts";
 import { demoScore } from "./core/demo.ts";
@@ -89,13 +100,41 @@ interface Store {
   addTrack: (instrument: InstrumentId) => string;
   removeTrack: (id: string) => void;
   updateTrack: (id: string, patch: Partial<Omit<Track, "notes" | "id">>) => void;
+  /** 选 GM 乐器：program 原样写入（导出 MIDI 用），instrument 走家族近似（合成用） */
+  setTrackProgram: (id: string, program: number) => void;
 
   addNote: (trackId: string, start: number, pitch: number, dur: number) => string;
   updateNote: (trackId: string, noteId: string, patch: Partial<Note>) => void;
+  /** 把一个音符展开成 n 连音组（等分原时值，各音带连音比例标记） */
+  expandTuplet: (trackId: string, noteId: string, ratio: [number, number]) => void;
+  /** 给音符与紧随其后的下一个音打圆滑线；已有圆滑线则整组移除 */
+  toggleSlur: (trackId: string, noteId: string) => void;
   deleteSelected: () => void;
   transpose: (semis: number) => void;
   quantize: (grid: number) => void;
   clearTrack: () => void;
+
+  /* ---- v2 构建器动作（全部走 commit，可撤销） ---- */
+  /** 在某拍加/改变速点；bpm 与当前一致时等于删除该点 */
+  setTempoAt: (beat: number, bpm: number) => void;
+  /** 删除某个变速点 */
+  removeTempoAt: (beat: number) => void;
+  /** 在某拍加/改变拍或转调；两项都空等于删除该点 */
+  setSigAt: (beat: number, patch: { time?: [number, number]; key?: KeySig }) => void;
+  /** 在某拍位置前插入 n 个空小节（后续音符与事件整体后移） */
+  insertBars: (atBeat: number, count: number) => void;
+  /** 删除一整个小节（小节内音符删除，其后内容前移） */
+  deleteBar: (bar: number) => void;
+  addRepeat: (r: RepeatRange) => void;
+  removeRepeat: (index: number) => void;
+  addVolta: (v: VoltaRange) => void;
+  removeVolta: (index: number) => void;
+  addJump: (bar: number, kind: JumpKind) => void;
+  removeJump: (index: number) => void;
+  addMarker: (bar: number, kind: MarkerKind) => void;
+  removeMarker: (index: number) => void;
+  addChordMark: (beat: number, name: string) => void;
+  removeChordMark: (index: number) => void;
 }
 
 const SESSION_KEY = "z-biz-tool-music-session";
@@ -320,6 +359,24 @@ export const useStore = create<Store>()((set, get) => ({
     persist({ ...score, tracks }, get().projectName, true);
   },
 
+  setTrackProgram: (id, program) => {
+    const score = get().score;
+    const inst = familyInstrument(program);
+    const tracks = score.tracks.map((t) =>
+      t.id === id
+        ? {
+            ...t,
+            program,
+            instrument: inst,
+            // 换成贝司类乐器时谱号跟着换，五线谱不会拿高音谱号画低音
+            clef: inst === "bass" ? ("bass" as Clef) : t.clef === "bass" ? ("treble" as Clef) : t.clef,
+            ...(t.name === "" || /^(钢琴|新轨道|轨道 \d+|声部 \d+)$/.test(t.name) ? { name: gmLabel(program) } : {}),
+          }
+        : t,
+    );
+    get().commit({ ...score, tracks }, `乐器改为 GM ${program} · ${gmLabel(program)}`);
+  },
+
   addNote: (trackId, start, pitch, dur) => {
     const score = get().score;
     const note = newNote({ start: Math.max(0, start), dur: Math.max(0.0625, dur), pitch, vel: 88 });
@@ -353,6 +410,53 @@ export const useStore = create<Store>()((set, get) => ({
         : t,
     );
     get().commit({ ...score, tracks }, "已修改音符");
+  },
+
+  expandTuplet: (trackId, noteId, ratio) => {
+    const score = get().score;
+    const [n] = ratio;
+    const tracks = score.tracks.map((t) => {
+      if (t.id !== trackId) return t;
+      const target = t.notes.find((x) => x.id === noteId);
+      if (!target || n < 2) return t;
+      const step = target.dur / n;
+      const group: Note[] = Array.from({ length: n }, (_, i) =>
+        newNote({
+          start: Math.round((target.start + i * step) * 1000) / 1000,
+          dur: Math.round(step * 1000) / 1000,
+          pitch: target.pitch,
+          vel: target.vel,
+          lyric: i === 0 ? target.lyric : undefined,
+        }),
+      );
+      for (const g of group) g.tuplet = [ratio[0], ratio[1]];
+      return { ...t, notes: sortNotes([...t.notes.filter((x) => x.id !== noteId), ...group]) };
+    });
+    get().commit({ ...score, tracks }, `展开成 ${n} 连音`);
+  },
+
+  toggleSlur: (trackId, noteId) => {
+    const score = get().score;
+    const tracks = score.tracks.map((t) => {
+      if (t.id !== trackId) return t;
+      const sorted = sortNotes(t.notes.filter((n) => n.pitch >= 0));
+      const idx = sorted.findIndex((x) => x.id === noteId);
+      if (idx < 0 || idx >= sorted.length - 1) return t;
+      const cur = sorted[idx];
+      const next = sorted[idx + 1];
+      const notes = t.notes.map((n) => ({ ...n }));
+      if (cur.slur && next.slur && cur.slur === next.slur) {
+        // 同组就整组拆掉（一个 id 至少覆盖这两个音）
+        const id = cur.slur;
+        return { ...t, notes: notes.map((n) => (n.slur === id ? { ...n, slur: undefined } : n)) };
+      }
+      const id = uid("s");
+      for (const n of notes) {
+        if (n.id === cur.id || n.id === next.id) n.slur = id;
+      }
+      return { ...t, notes };
+    });
+    get().commit({ ...score, tracks }, "已切换圆滑线");
   },
 
   deleteSelected: () => {
@@ -402,7 +506,198 @@ export const useStore = create<Store>()((set, get) => ({
     get().commit({ ...score, tracks }, `已清空轨道「${t.name}」`);
     set({ selected: [] });
   },
+
+  /* ------------------------------------------------ v2 构建器动作 */
+
+  setTempoAt: (beat, bpm) => {
+    const score = get().score;
+    const b = Math.max(0, Math.round(beat * 1000) / 1000);
+    if (b <= 1e-9) {
+      // 第 0 拍的速度就是 score.tempo 本体，不进 tempoMap
+      get().commit({ ...score, tempo: Math.min(300, Math.max(20, Math.round(bpm))) }, `速度改为 ${Math.round(bpm)} BPM`);
+      return;
+    }
+    const next = [...(score.tempoMap ?? []).filter((c) => Math.abs(c.beat - b) > 1e-6), { beat: b, bpm }].sort(
+      (a, z) => a.beat - z.beat,
+    );
+    get().commit({ ...score, tempoMap: next }, `${barLabel(score, b)}起速度改为 ${Math.round(bpm)} BPM`);
+  },
+
+  removeTempoAt: (beat) => {
+    const score = get().score;
+    const b = Math.round(beat * 1000) / 1000;
+    const rest = (score.tempoMap ?? []).filter((c) => Math.abs(c.beat - b) > 1e-6);
+    get().commit({ ...score, tempoMap: rest.length > 0 ? rest : undefined }, `${barLabel(score, b)}移除变速点`);
+  },
+
+  setSigAt: (beat, patch) => {
+    const score = get().score;
+    const b = Math.max(0, Math.round(beat * 1000) / 1000);
+    const prev = (score.sigChanges ?? []).find((c) => Math.abs(c.beat - b) <= 1e-6);
+    const rest = (score.sigChanges ?? []).filter((c) => Math.abs(c.beat - b) > 1e-6);
+    const merged: SigChange = { beat: b };
+    const time = patch.time ?? prev?.time;
+    const key = patch.key ?? prev?.key;
+    if (time) merged.time = time;
+    if (key) merged.key = key;
+    if (!merged.time && !merged.key) {
+      get().commit({ ...score, sigChanges: rest.length > 0 ? rest : undefined }, `${barLabel(score, b)}移除变拍/变调点`);
+      return;
+    }
+    const next = [...rest, merged].sort((a, z) => a.beat - z.beat);
+    const what = [merged.time ? `拍号 ${merged.time[0]}/${merged.time[1]}` : null, merged.key ? "转调" : null]
+      .filter(Boolean)
+      .join(" + ");
+    get().commit({ ...score, sigChanges: next }, `${barLabel(score, b)}${what}`);
+  },
+
+  insertBars: (atBeat, count) => {
+    const score = get().score;
+    const bars = measureTable(score);
+    const idx = bars.findIndex((m) => atBeat >= m.start - 1e-9 && atBeat < m.end - 1e-9);
+    const barIdx = idx >= 0 ? idx : bars.length - 1;
+    const len = (bars[barIdx].end - bars[barIdx].start) * Math.max(1, count);
+    const shift = (beat: number): number => (beat >= bars[barIdx].start - 1e-9 ? beat + len : beat);
+    const shiftBar = (bar: Bar): Bar => (bar >= barIdx ? bar + count : bar);
+    const tracks = score.tracks.map((t) => ({
+      ...t,
+      notes: t.notes.map((n) => ({ ...n, start: shift(n.start) })),
+    }));
+    get().commit(
+      {
+        ...score,
+        tracks,
+        tempoMap: score.tempoMap?.map((c) => ({ ...c, beat: shift(c.beat) })),
+        sigChanges: score.sigChanges?.map((c) => ({ ...c, beat: shift(c.beat) })),
+        chords: score.chords?.map((c) => ({ ...c, beat: shift(c.beat) })),
+        repeats: score.repeats?.map((r) => ({ ...r, startBar: shiftBar(r.startBar), endBar: shiftBar(r.endBar) })),
+        voltas: score.voltas?.map((r) => ({ ...r, startBar: shiftBar(r.startBar), endBar: shiftBar(r.endBar) })),
+        jumps: score.jumps?.map((r) => ({ ...r, bar: shiftBar(r.bar) })),
+        markers: score.markers?.map((r) => ({ ...r, bar: shiftBar(r.bar) })),
+      },
+      `在第 ${barIdx + 1} 小节前插入 ${count} 个小节`,
+    );
+  },
+
+  deleteBar: (bar) => {
+    const score = get().score;
+    const bars = measureTable(score);
+    if (bar < 0 || bar >= bars.length) return;
+    const span = bars[bar];
+    const len = span.end - span.start;
+    const tracks = score.tracks.map((t) => ({
+      ...t,
+      notes: t.notes
+        .filter((n) => n.start < span.start - 1e-9 || n.start >= span.end - 1e-9)
+        .map((n) => (n.start >= span.end - 1e-9 ? { ...n, start: n.start - len } : n)),
+    }));
+    const inRange = (b: number): boolean => b >= span.start - 1e-9 && b < span.end - 1e-9;
+    const shiftBeat = (b: number): number => (b >= span.end - 1e-9 ? b - len : b);
+    const shiftBar = (x: Bar): Bar => (x > bar ? x - 1 : x);
+    get().commit(
+      {
+        ...score,
+        tracks,
+        tempoMap: score.tempoMap?.filter((c) => !inRange(c.beat)).map((c) => ({ ...c, beat: shiftBeat(c.beat) })),
+        sigChanges: score.sigChanges?.filter((c) => !inRange(c.beat)).map((c) => ({ ...c, beat: shiftBeat(c.beat) })),
+        chords: score.chords?.filter((c) => !inRange(c.beat)).map((c) => ({ ...c, beat: shiftBeat(c.beat) })),
+        repeats: score.repeats
+          ?.map((r) => ({ ...r, startBar: shiftBar(r.startBar), endBar: shiftBar(r.endBar) }))
+          .filter((r) => r.endBar >= r.startBar),
+        voltas: score.voltas
+          ?.map((r) => ({ ...r, startBar: shiftBar(r.startBar), endBar: shiftBar(r.endBar) }))
+          .filter((r) => r.endBar >= r.startBar),
+        jumps: score.jumps?.filter((r) => r.bar !== bar).map((r) => ({ ...r, bar: shiftBar(r.bar) })),
+        markers: score.markers?.filter((r) => r.bar !== bar).map((r) => ({ ...r, bar: shiftBar(r.bar) })),
+      },
+      `已删除第 ${bar + 1} 小节`,
+    );
+  },
+
+  addRepeat: (r) => {
+    const score = get().score;
+    get().commit(
+      { ...score, repeats: [...(score.repeats ?? []), r] },
+      `第 ${r.startBar + 1}-${r.endBar + 1} 小节反复 ${r.count} 遍`,
+    );
+  },
+  removeRepeat: (index) => {
+    const score = get().score;
+    const arr = [...(score.repeats ?? [])];
+    const [gone] = arr.splice(index, 1);
+    if (!gone) return;
+    get().commit({ ...score, repeats: arr.length > 0 ? arr : undefined }, `移除反复：${gone.startBar + 1}-${gone.endBar + 1} 小节`);
+  },
+
+  addVolta: (v) => {
+    const score = get().score;
+    get().commit(
+      { ...score, voltas: [...(score.voltas ?? []), v] },
+      `加跳房子：第 ${v.startBar + 1}-${v.endBar + 1} 小节（${v.numbers.join("/")} 号房）`,
+    );
+  },
+  removeVolta: (index) => {
+    const score = get().score;
+    const arr = [...(score.voltas ?? [])];
+    const [gone] = arr.splice(index, 1);
+    if (!gone) return;
+    get().commit({ ...score, voltas: arr.length > 0 ? arr : undefined }, `移除跳房子（${gone.numbers.join("/")} 号房）`);
+  },
+
+  addJump: (bar, kind) => {
+    const score = get().score;
+    const label = { dc: "D.C. 从头反复", dcCoda: "D.C. al Coda", ds: "D.S. 跳到 Segno", dsCoda: "D.S. al Coda", fine: "Fine 结束记号" }[kind];
+    get().commit(
+      { ...score, jumps: [...(score.jumps ?? []), { bar, kind }] },
+      `在第 ${bar + 1} 小节后加「${label}」`,
+    );
+  },
+  removeJump: (index) => {
+    const score = get().score;
+    const arr = [...(score.jumps ?? [])];
+    const [gone] = arr.splice(index, 1);
+    if (!gone) return;
+    get().commit({ ...score, jumps: arr.length > 0 ? arr : undefined }, `移除曲式记号（${gone.kind}）`);
+  },
+
+  addMarker: (bar, kind) => {
+    const score = get().score;
+    const label = { segno: "Segno", coda: "Coda", toCoda: "To Coda" }[kind];
+    get().commit({ ...score, markers: [...(score.markers ?? []), { bar, kind }] }, `在第 ${bar + 1} 小节加「${label}」`);
+  },
+  removeMarker: (index) => {
+    const score = get().score;
+    const arr = [...(score.markers ?? [])];
+    const [gone] = arr.splice(index, 1);
+    if (!gone) return;
+    get().commit({ ...score, markers: arr.length > 0 ? arr : undefined }, `移除记号（${gone.kind}）`);
+  },
+
+  addChordMark: (beat, name) => {
+    const score = get().score;
+    const b = Math.max(0, Math.round(beat * 1000) / 1000);
+    const chords: ChordMark[] = [...(score.chords ?? []).filter((c) => Math.abs(c.beat - b) > 1e-6), { beat: b, name }].sort(
+      (a, z) => a.beat - z.beat,
+    );
+    get().commit({ ...score, chords }, `${barLabel(score, b)}加和弦记号 ${name}`);
+  },
+  removeChordMark: (index) => {
+    const score = get().score;
+    const arr = [...(score.chords ?? [])];
+    const [gone] = arr.splice(index, 1);
+    if (!gone) return;
+    get().commit({ ...score, chords: arr.length > 0 ? arr : undefined }, `移除和弦记号 ${gone.name}`);
+  },
 }));
+
+/** 人类可读的小节位置（构建器的回执文案用） */
+function barLabel(score: Score, beat: number): string {
+  const bars = measureTable(score);
+  for (const m of bars) {
+    if (beat >= m.start - 1e-9 && beat < m.end - 1e-9) return `第 ${m.index + 1} 小节`;
+  }
+  return `第 ${Math.max(1, bars.length)} 小节`;
+}
 
 /* ------------------------------------------------------------ 选择器工具 */
 
@@ -411,13 +706,15 @@ export function currentTrack(s: Store): Track | undefined {
 }
 
 export function scoreFacts(score: Score): { bars: number; beats: number; notes: number; duration: string } {
-  const beats = beatsPerMeasure(score);
-  const bars = measureCount(score);
+  const bars = measureTable(score);
+  const beats = bars.length > 0 ? bars[bars.length - 1].end : 4;
   const notes = score.tracks.reduce((a, t) => a + t.notes.filter((n) => n.pitch >= 0).length, 0);
-  const sec = (bars * beats * 60) / score.tempo;
+  // 时长估算：恒速段用初始速度；有变速表时按末段速度粗估
+  const endTempo = score.tempoMap?.length ? score.tempoMap[score.tempoMap.length - 1].bpm : score.tempo;
+  const sec = (beats * 60) / endTempo;
   const m = Math.floor(sec / 60);
   const s = Math.round(sec % 60);
-  return { bars, beats, notes, duration: m > 0 ? `${m} 分 ${s} 秒` : `${s} 秒` };
+  return { bars: bars.length, beats, notes, duration: m > 0 ? `${m} 分 ${s} 秒` : `${s} 秒` };
 }
 
 /** 导出工程文件（.zmusic） */
@@ -436,10 +733,6 @@ export function projectFromJson(text: string): Score {
   return cloneScore(parseScore(raw));
 }
 
-export function nextMeasureStart(score: Score, beat: number): number {
-  const b = beatsPerMeasure(score);
-  return (Math.floor(beat / b) + 1) * b;
-}
-
-export { uid };
-export type { Clef };
+export { uid, beatsPerMeasure };
+export { nextMeasureStart } from "./core/model.ts";
+export type { Clef, Jump, JumpKind, Marker, MarkerKind, RepeatRange, TempoChange, SigChange, VoltaRange, Bar, ChordMark };
