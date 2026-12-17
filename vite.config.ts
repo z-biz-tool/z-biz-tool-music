@@ -14,6 +14,7 @@ export default defineConfig({
   },
   clearScreen: false,
   server: {
+    host: "127.0.0.1",
     port: 5200,
     strictPort: false,
   },

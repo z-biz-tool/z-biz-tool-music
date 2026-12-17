@@ -272,7 +272,9 @@ export function StaffView({ score, beat }: { score: Score; beat: number }) {
         <div className="mu-empty">
           五线谱渲染失败：{error}
           <br />
-          这份乐谱可能是从 ABC 导入的，里面有排版引擎不认识的写法；简谱与卷帘不受影响。
+          {/fetch|dynamically imported|Load failed|died|network/i.test(error)
+            ? "排版引擎模块没加载出来——多半是 dev server 重启过或页面停在旧会话上，刷新一次就好；简谱与卷帘不受影响。"
+            : "这份乐谱可能是从 ABC 导入的，里面有排版引擎不认识的写法；简谱与卷帘不受影响。"}
         </div>
       ) : (
         // 播放头必须和 abcjs 的 SVG 同处一个定位容器：abcjs 会清空自己的
