@@ -5,8 +5,9 @@
  * 这样换视图、开面板都不会重建音频上下文。
  */
 
-import { Button, InputNumber, Slider, Space, Switch, Tooltip } from "antd";
+import { Button, InputNumber, Slider, Switch, Tooltip } from "antd";
 import {
+  BorderOutlined,
   CaretRightOutlined,
   PauseOutlined,
   StepBackwardOutlined,
@@ -59,7 +60,7 @@ export default function Transport({
   if (disabled) {
     return (
       <div className="mu-transport" data-disabled="true">
-        <span style={{ fontSize: 12, color: "var(--mu-muted)" }}>{disabledHint ?? "走带条在当前视图不可用"}</span>
+        <span style={{ fontSize: 13, color: "var(--mu-muted)" }}>{disabledHint ?? "走带条在当前视图不可用"}</span>
       </div>
     );
   }
@@ -73,12 +74,19 @@ export default function Transport({
 
   return (
     <div className="mu-transport">
-      <Space size={4}>
+      <div className="mu-transport-btns">
         <Tooltip title="上一小节">
-          <Button type="text" icon={<StepBackwardOutlined />} onClick={() => jumpMeasure(-1)} aria-label="上一小节" />
+          <Button
+            type="text"
+            shape="circle"
+            icon={<StepBackwardOutlined />}
+            onClick={() => jumpMeasure(-1)}
+            aria-label="上一小节"
+          />
         </Tooltip>
         <Tooltip title={empty ? "当前工程没有音符，先加几个音再播放" : playing ? "暂停（空格）" : "播放（空格）"}>
           <Button
+            className="mu-play-btn"
             type="primary"
             shape="circle"
             disabled={empty}
@@ -88,60 +96,74 @@ export default function Transport({
           />
         </Tooltip>
         <Tooltip title="停止并回到开头">
-          <Button type="text" onClick={onStop} disabled={empty} aria-label="停止">
-            ⏹
-          </Button>
+          <Button
+            type="text"
+            shape="circle"
+            icon={<BorderOutlined />}
+            onClick={onStop}
+            disabled={empty}
+            aria-label="停止"
+          />
         </Tooltip>
         <Tooltip title="下一小节">
-          <Button type="text" icon={<StepForwardOutlined />} onClick={() => jumpMeasure(1)} aria-label="下一小节" />
+          <Button
+            type="text"
+            shape="circle"
+            icon={<StepForwardOutlined />}
+            onClick={() => jumpMeasure(1)}
+            aria-label="下一小节"
+          />
         </Tooltip>
-      </Space>
+      </div>
 
-      <div className="mu-pos">
-        {pos.bar}.{pos.beat.toFixed(2)}
-        <small>
-          / {measureCount(score)} 小节
-        </small>
+      <div className="mu-pos" aria-label="当前位置">
+        <span className="mu-pos-main">
+          第 <b>{pos.bar}</b> 小节
+        </span>
+        <span className="mu-pos-sub">
+          第 {pos.beat.toFixed(1)} 拍 · 全曲 {measureCount(score)} 小节
+        </span>
       </div>
 
       <Slider
-        style={{ flex: 1, minWidth: 160, margin: 0 }}
+        style={{ flex: 1, minWidth: 140, margin: "0 4px" }}
         min={0}
         max={Math.round(totalBeats * 100) / 100}
         step={0.25}
         value={Math.min(beat, totalBeats)}
         onChange={onSeek}
-        tooltip={{ formatter: (v) => `第 ${(beatToBarBeat(score, v ?? 0).bar)} 小节` }}
+        tooltip={{ formatter: (v) => `第 ${beatToBarBeat(score, v ?? 0).bar} 小节` }}
         aria-label="播放位置"
       />
 
-      <Space size={6}>
-        <span style={{ fontSize: 12, color: "var(--mu-muted)" }}>速度</span>
+      <div className="mu-tempo">
+        <span className="mu-unit">♩ =</span>
         <InputNumber
           size="small"
-          style={{ width: 84 }}
+          style={{ width: 64 }}
           min={20}
           max={300}
           value={score.tempo}
           onChange={(v) => v && onTempo(v)}
-          addonAfter="BPM"
           aria-label="速度"
         />
-      </Space>
+        <span className="mu-unit">BPM</span>
+      </div>
 
-      <Tooltip title="每拍一下木鱼声，跟节拍用">
-        <Space size={4}>
-          <Switch size="small" checked={metronome} onChange={onMetronome} aria-label="节拍器" />
-          <span style={{ fontSize: 12, color: "var(--mu-muted)" }}>节拍器</span>
-        </Space>
-      </Tooltip>
-
-      <Tooltip title="整曲循环">
-        <Space size={4}>
-          <Switch size="small" checked={loop} onChange={onLoop} aria-label="循环" />
-          <span style={{ fontSize: 12, color: "var(--mu-muted)" }}>循环</span>
-        </Space>
-      </Tooltip>
+      <div className="mu-transport-toggles">
+        <Tooltip title="每拍一下木鱼声，跟节拍用">
+          <label className="mu-switch-lbl">
+            <Switch size="small" checked={metronome} onChange={onMetronome} aria-label="节拍器" />
+            <span>节拍器</span>
+          </label>
+        </Tooltip>
+        <Tooltip title="整曲循环">
+          <label className="mu-switch-lbl">
+            <Switch size="small" checked={loop} onChange={onLoop} aria-label="循环" />
+            <span>循环</span>
+          </label>
+        </Tooltip>
+      </div>
     </div>
   );
 }

@@ -16,7 +16,6 @@ import {
   Modal,
   Segmented,
   Select,
-  Slider,
   Space,
   Switch,
   Tabs,
@@ -546,73 +545,95 @@ export default function App() {
       locale={zhCN}
       theme={{
         algorithm: settings.dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
-        token: { colorPrimary: "#667eea", borderRadius: 8, fontSize: 13 },
+        token: { colorPrimary: "#6d7cff", borderRadius: 10, fontSize: 14, controlHeight: 34 },
       }}
     >
       <AntdApp>
         <div className="mu-root" data-dark={settings.dark}>
           <header className="mu-head">
-            <div className="mu-brand">
-              MuseLab<small>音乐工坊</small>
+            <div className="mu-head-left">
+              <div className="mu-brand">
+                <span className="mu-brand-mark" aria-hidden>
+                  ♪
+                </span>
+                <span className="mu-brand-name">MuseLab</span>
+              </div>
+              <span className="mu-head-divider" />
+              <div className="mu-title-wrap">
+                <Input
+                  className="mu-title-input"
+                  variant="borderless"
+                  value={score.title}
+                  onChange={(e) => store.setTitle(e.target.value)}
+                  placeholder="给这首曲子起个名字"
+                  aria-label="工程名"
+                />
+                {dirty && (
+                  <Tooltip title="有改动还没保存">
+                    <span className="mu-dirty-dot" />
+                  </Tooltip>
+                )}
+              </div>
+              <Space size={2} className="mu-head-files">
+                <Tooltip title="新建空白工程">
+                  <Button icon={<FileAddOutlined />} onClick={() => (dirty ? setPendingNew(true) : store.newProject())} aria-label="新建" />
+                </Tooltip>
+                <Tooltip title="打开工程（.zmusic）">
+                  <Button icon={<FolderOpenOutlined />} onClick={() => void doOpen()} aria-label="打开" />
+                </Tooltip>
+                <Tooltip title="保存工程（⌘S）">
+                  <Button icon={<SaveOutlined />} onClick={() => void doSave()} aria-label="保存" />
+                </Tooltip>
+              </Space>
             </div>
-            <Input
-              className="mu-title-input"
-              size="small"
-              value={score.title}
-              onChange={(e) => store.setTitle(e.target.value)}
-              placeholder="工程名"
-              aria-label="工程名"
-            />
-            {dirty && <Tag color="orange">未保存</Tag>}
-            <Space size={4}>
-              <Tooltip title="新建空白工程">
-                <Button size="small" icon={<FileAddOutlined />} onClick={() => (dirty ? setPendingNew(true) : store.newProject())} aria-label="新建" />
-              </Tooltip>
-              <Tooltip title="打开工程（.zmusic）">
-                <Button size="small" icon={<FolderOpenOutlined />} onClick={() => void doOpen()} aria-label="打开" />
-              </Tooltip>
-              <Tooltip title="保存工程（⌘S）">
-                <Button size="small" icon={<SaveOutlined />} onClick={() => void doSave()} aria-label="保存" />
-              </Tooltip>
+
+            <div className="mu-head-center">
+              <Segmented
+                className="mu-view-tabs"
+                value={view}
+                onChange={(v) => store.setView(v as ViewMode)}
+                options={VIEWS.map((v) => ({
+                  value: v.value,
+                  label: (
+                    <span className="mu-tab">
+                      {v.icon}
+                      {v.label}
+                    </span>
+                  ),
+                }))}
+              />
+            </div>
+
+            <div className="mu-head-right">
               <Dropdown menu={importMenu} trigger={["click"]}>
-                <Button size="small" icon={<ImportOutlined />}>
-                  导入
-                </Button>
+                <Button icon={<ImportOutlined />}>导入</Button>
               </Dropdown>
               <Dropdown menu={exportMenu} trigger={["click"]}>
-                <Button size="small" type="primary" icon={<DownloadOutlined />} loading={busyExport !== null}>
+                <Button type="primary" icon={<DownloadOutlined />} loading={busyExport !== null}>
                   导出
                 </Button>
               </Dropdown>
-            </Space>
-            <span className="mu-spacer" />
-            <Segmented
-              size="small"
-              value={view}
-              onChange={(v) => store.setView(v as ViewMode)}
-              options={VIEWS.map((v) => ({ value: v.value, label: v.label, icon: v.icon }))}
-            />
-            <Tooltip title={settings.dark ? "切到亮色" : "切到暗色"}>
-              <Button
-                size="small"
-                type="text"
-                icon={settings.dark ? <SunOutlined /> : <MoonOutlined />}
-                onClick={() => store.setSettings({ dark: !settings.dark })}
-                aria-label="切换主题"
-              />
-            </Tooltip>
-            <Tooltip title="设置">
-              <Button size="small" type="text" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)} aria-label="设置" />
-            </Tooltip>
-            <Tooltip title={rightOpen ? "收起右侧面板" : "展开右侧面板"}>
-              <Button
-                size="small"
-                type="text"
-                icon={<ReadOutlined />}
-                onClick={() => setRightOpen((v) => !v)}
-                aria-label="切换右侧面板"
-              />
-            </Tooltip>
+              <span className="mu-head-divider" />
+              <Tooltip title={settings.dark ? "切到亮色" : "切到暗色"}>
+                <Button
+                  type="text"
+                  icon={settings.dark ? <SunOutlined /> : <MoonOutlined />}
+                  onClick={() => store.setSettings({ dark: !settings.dark })}
+                  aria-label="切换主题"
+                />
+              </Tooltip>
+              <Tooltip title="设置">
+                <Button type="text" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)} aria-label="设置" />
+              </Tooltip>
+              <Tooltip title={rightOpen ? "收起右侧面板" : "展开右侧面板"}>
+                <Button
+                  type="text"
+                  icon={<ReadOutlined />}
+                  onClick={() => setRightOpen((v) => !v)}
+                  aria-label="切换右侧面板"
+                />
+              </Tooltip>
+            </div>
           </header>
 
           {view === "lesson" ? (
@@ -629,11 +650,16 @@ export default function App() {
                 onSelect={(id) => store.setTrack(id)}
                 onAdd={(i) => store.addTrack(i)}
               />
-              <div className="mu-pane-head" style={{ borderTop: "1px solid var(--mu-line)", borderBottom: "none" }}>
-                <span>
-                  {measureCount(score)} 小节 · {score.time[0]}/{score.time[1]}
+              <div className="mu-pane-foot">
+                <span className="mu-pane-stat">
+                  <b>{measureCount(score)}</b> 小节
                 </span>
-                <Tag color="blue">{score.tempo} BPM</Tag>
+                <span className="mu-pane-stat">
+                  <b>{score.time[0]}/{score.time[1]}</b>
+                </span>
+                <span className="mu-pane-stat">
+                  <b>{score.tempo}</b> BPM
+                </span>
               </div>
             </aside>
 
@@ -643,16 +669,43 @@ export default function App() {
 
             <aside className="mu-right" data-collapsed={!rightOpen}>
               <Tabs
-                size="small"
-                defaultActiveKey="build"
-                style={{ padding: "0 10px" }}
+                className="mu-side-tabs"
+                defaultActiveKey="ai"
                 items={[
-                  { key: "build", label: <span><SlidersOutlined /> 构建</span>, children: <BuilderPanel /> },
-                  { key: "ai", label: <span><RobotOutlined /> 作曲</span>, children: <AiPanel /> },
-                  { key: "theory", label: <span><SoundOutlined /> 乐理</span>, children: <TheoryPanel /> },
+                  {
+                    key: "ai",
+                    label: (
+                      <span className="mu-tab">
+                        <RobotOutlined /> 作曲
+                      </span>
+                    ),
+                    children: <AiPanel />,
+                  },
+                  {
+                    key: "build",
+                    label: (
+                      <span className="mu-tab">
+                        <SlidersOutlined /> 编曲
+                      </span>
+                    ),
+                    children: <BuilderPanel />,
+                  },
+                  {
+                    key: "theory",
+                    label: (
+                      <span className="mu-tab">
+                        <SoundOutlined /> 乐理
+                      </span>
+                    ),
+                    children: <TheoryPanel />,
+                  },
                   {
                     key: "insp",
-                    label: <span><InfoCircleOutlined /> 属性</span>,
+                    label: (
+                      <span className="mu-tab">
+                        <InfoCircleOutlined /> 属性
+                      </span>
+                    ),
                     children: <InspectorPanel />,
                   },
                 ]}
@@ -787,13 +840,9 @@ export default function App() {
                   ]}
                 />
               </div>
-              <div>
-                <div className="mu-hint">简谱字号</div>
-                <Slider disabled value={20} min={12} max={32} tooltip={{ formatter: () => "v0.2 可调" }} />
-              </div>
               <Divider style={{ margin: "4px 0" }} />
               <div className="mu-hint">
-                MuseLab 音乐工坊 v0.1.0 · MIT
+                MuseLab 音乐工坊 v0.2.0 · MIT
                 <br />
                 乐谱内核与排版全部本地运行；AI 功能需要你自己填一个 OpenAI 兼容服务的 Key（也可用本地 Ollama）。
                 <br />
@@ -811,7 +860,7 @@ export default function App() {
                 >
                   复制 ABC
                 </Button>
-                <Tag>v0.1.0</Tag>
+                <Tag>v0.2.0</Tag>
               </Space>
             </Space>
           </Modal>

@@ -1,20 +1,23 @@
 :root {
   /* 家族品牌色（z-biz-tool-shared/designTokens：#667eea → #764ba2），
      音乐产品额外加一支青色做"声音"的强调色 */
-  --mu-accent: #667eea;
-  --mu-accent-2: #34e8d2;
+  --mu-accent: #6d7cff;
+  --mu-accent-2: #3ee6cf;
   --mu-warm: #ff6b6b;
   --mu-amber: #f6a623;
-  --mu-brand: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  --mu-brand: linear-gradient(135deg, #7c8bff 0%, #a06bff 100%);
   --mu-motion: 0.18s cubic-bezier(0.4, 0, 0.2, 1);
 
-  --mu-bg: #0b0d17;
-  --mu-panel: rgba(20, 23, 40, 0.88);
-  --mu-panel-solid: #141728;
-  --mu-line: rgba(102, 126, 234, 0.22);
-  --mu-text: #e8eaf8;
-  --mu-muted: #98a0c8;
-  --mu-hover: rgba(102, 126, 234, 0.14);
+  --mu-bg: #0d0f18;
+  --mu-panel: rgba(18, 21, 35, 0.92);
+  --mu-panel-solid: #161a2c;
+  --mu-elevated: #1c2138;
+  --mu-line: rgba(255, 255, 255, 0.08);
+  --mu-line-strong: rgba(255, 255, 255, 0.14);
+  --mu-text: #eef0fb;
+  --mu-muted: #9aa2c4;
+  --mu-hover: rgba(109, 124, 255, 0.14);
+  --mu-shadow: 0 18px 48px rgba(0, 0, 0, 0.35);
 }
 
 html,
@@ -33,7 +36,9 @@ body {
     "Hiragino Sans GB",
     "Microsoft YaHei",
     sans-serif;
+  font-size: 14px;
   background: var(--mu-bg);
+  -webkit-font-smoothing: antialiased;
 }
 
 .mu-root {
@@ -41,20 +46,27 @@ body {
   display: flex;
   flex-direction: column;
   color: var(--mu-text);
+  line-height: 1.5;
   background:
-    radial-gradient(1100px 640px at 8% -10%, rgba(102, 126, 234, 0.2), transparent 62%),
-    radial-gradient(900px 560px at 96% 4%, rgba(52, 232, 210, 0.1), transparent 58%),
+    radial-gradient(1200px 700px at 12% -12%, rgba(109, 124, 255, 0.16), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(62, 230, 207, 0.07), transparent 55%),
     var(--mu-bg);
 }
 
 .mu-root[data-dark="false"] {
-  --mu-bg: #f5f6fc;
-  --mu-panel: rgba(255, 255, 255, 0.92);
+  --mu-bg: #f3f5fb;
+  --mu-panel: rgba(255, 255, 255, 0.94);
   --mu-panel-solid: #ffffff;
-  --mu-line: rgba(102, 126, 234, 0.24);
-  --mu-text: #1b1f38;
-  --mu-muted: #5d6486;
-  --mu-hover: rgba(102, 126, 234, 0.1);
+  --mu-elevated: #f7f8fd;
+  --mu-line: rgba(24, 30, 60, 0.09);
+  --mu-line-strong: rgba(24, 30, 60, 0.16);
+  --mu-text: #1a1f38;
+  --mu-muted: #666d90;
+  --mu-hover: rgba(109, 124, 255, 0.1);
+  --mu-shadow: 0 16px 40px rgba(40, 50, 110, 0.12);
+  background:
+    radial-gradient(1200px 700px at 12% -12%, rgba(109, 124, 255, 0.08), transparent 60%),
+    var(--mu-bg);
 }
 
 /* ------------------------------------------------------------------ 顶栏 */
@@ -64,34 +76,120 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 16px;
+  height: 58px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--mu-line);
   background: var(--mu-panel);
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(14px);
+  position: relative;
+  z-index: 5;
+}
+
+.mu-head-left {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mu-head-center {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: center;
+}
+
+.mu-head-right {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.mu-head-divider {
+  width: 1px;
+  height: 20px;
+  flex: 0 0 auto;
+  margin: 0 4px;
+  background: var(--mu-line-strong);
 }
 
 .mu-brand {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   font-weight: 700;
-  letter-spacing: 0.4px;
+  font-size: 16px;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  user-select: none;
+  flex: 0 0 auto;
+}
+
+.mu-brand-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  color: #fff;
+  background: var(--mu-brand);
+  box-shadow: 0 4px 14px rgba(109, 124, 255, 0.35);
+}
+
+.mu-brand-name {
   background: var(--mu-brand);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  white-space: nowrap;
 }
 
-.mu-brand small {
-  font-weight: 500;
-  font-size: 12px;
-  color: var(--mu-muted);
-  -webkit-text-fill-color: var(--mu-muted);
+.mu-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 4px;
+  border-radius: 8px;
+  transition: background var(--mu-motion);
 }
 
-.mu-title-input {
-  width: 220px;
+.mu-title-wrap:focus-within {
+  background: var(--mu-hover);
+}
+
+.mu-title-input.ant-input {
+  width: 210px;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 4px 6px;
+}
+
+.mu-dirty-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--mu-amber);
+  box-shadow: 0 0 0 3px rgba(246, 166, 35, 0.18);
+}
+
+.mu-view-tabs.ant-segmented {
+  background: var(--mu-elevated);
+  padding: 3px;
+  border-radius: 12px;
+  border: 1px solid var(--mu-line);
+}
+
+.mu-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
 }
 
 .mu-spacer {
@@ -107,7 +205,7 @@ body {
 }
 
 .mu-left {
-  width: 232px;
+  width: 236px;
   flex: 0 0 auto;
   border-right: 1px solid var(--mu-line);
   background: var(--mu-panel);
@@ -126,7 +224,7 @@ body {
 }
 
 .mu-right {
-  width: 336px;
+  width: 356px;
   flex: 0 0 auto;
   border-left: 1px solid var(--mu-line);
   background: var(--mu-panel);
@@ -142,20 +240,50 @@ body {
 }
 
 .mu-pane-head {
-  padding: 10px 12px;
+  padding: 14px 14px 10px;
   font-size: 12px;
   color: var(--mu-muted);
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   border-bottom: 1px solid var(--mu-line);
+}
+
+.mu-pane-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mu-text);
+  letter-spacing: 0.02em;
+}
+
+.mu-pane-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 14px;
+  border-top: 1px solid var(--mu-line);
+  font-size: 12px;
+  color: var(--mu-muted);
+}
+
+.mu-pane-stat {
+  white-space: nowrap;
+}
+
+.mu-pane-stat b {
+  color: var(--mu-text);
+  font-weight: 600;
+  margin-right: 2px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* -------------------------------------------------------------- 轨道列表 */
 
 .mu-track {
-  padding: 8px 10px;
-  border-bottom: 1px solid rgba(102, 126, 234, 0.1);
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--mu-line);
   cursor: pointer;
   transition: background var(--mu-motion);
 }
@@ -165,21 +293,22 @@ body {
 }
 
 .mu-track[data-active="true"] {
-  background: var(--mu-hover);
+  background: linear-gradient(90deg, var(--mu-hover), transparent 92%);
   box-shadow: inset 3px 0 0 var(--mu-accent);
 }
 
 .mu-track-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
 }
 
 .mu-dot {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   flex: 0 0 auto;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.05);
 }
 
 .mu-track-name {
@@ -188,13 +317,15 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: 13.5px;
+  font-weight: 500;
 }
 
 .mu-track-meta {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--mu-muted);
-  margin-top: 2px;
+  margin-top: 3px;
+  padding-left: 18px;
 }
 
 /* ------------------------------------------------------------ 视图容器 */
@@ -204,16 +335,17 @@ body {
   min-height: 0;
   overflow: auto;
   position: relative;
-  padding: 18px 20px 28px;
+  padding: 20px 24px 32px;
 }
 
 .mu-paper {
   background: var(--mu-panel-solid);
-  border-radius: 10px;
+  border-radius: 14px;
   border: 1px solid var(--mu-line);
-  padding: 18px 16px;
+  padding: 22px 22px;
   position: relative;
   overflow: hidden;
+  box-shadow: var(--mu-shadow);
 }
 
 .mu-paper-head {
@@ -221,14 +353,15 @@ body {
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 10px;
-  font-size: 12px;
+  margin-bottom: 14px;
+  font-size: 12.5px;
   color: var(--mu-muted);
 }
 
 .mu-score-title {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
   color: var(--mu-text);
 }
 
@@ -268,31 +401,97 @@ body {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 8px 16px;
+  gap: 16px;
+  padding: 10px 18px;
   border-top: 1px solid var(--mu-line);
   background: var(--mu-panel);
+  backdrop-filter: blur(14px);
 }
 
-.mu-transport .mu-pos {
+.mu-transport-btns {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mu-transport-btns .ant-btn {
+  width: 34px;
+  height: 34px;
+}
+
+.mu-play-btn.ant-btn {
+  width: 44px !important;
+  height: 44px !important;
+  font-size: 17px;
+  margin: 0 4px;
+  box-shadow: 0 6px 18px rgba(109, 124, 255, 0.4);
+}
+
+.mu-pos {
+  display: flex;
+  flex-direction: column;
+  min-width: 136px;
+  line-height: 1.25;
   font-variant-numeric: tabular-nums;
-  font-size: 13px;
-  color: var(--mu-text);
-  min-width: 118px;
 }
 
-.mu-transport .mu-pos small {
+.mu-pos-main {
+  font-size: 13px;
   color: var(--mu-muted);
-  margin-left: 6px;
+  white-space: nowrap;
+}
+
+.mu-pos-main b {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--mu-text);
+  margin: 0 2px;
+}
+
+.mu-pos-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--mu-muted);
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+.mu-tempo {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mu-unit {
+  font-size: 12px;
+  color: var(--mu-muted);
+  white-space: nowrap;
+}
+
+.mu-transport-toggles {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.mu-switch-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--mu-muted);
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 .mu-roll-wrap {
   position: relative;
   width: 100%;
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: 14px;
   border: 1px solid var(--mu-line);
   background: var(--mu-panel-solid);
+  box-shadow: var(--mu-shadow);
 }
 
 .mu-roll-scroll {
@@ -303,7 +502,7 @@ body {
 /* --------------------------------------------------------------- 面板 */
 
 .mu-panel-body {
-  padding: 12px;
+  padding: 14px 14px 20px;
   overflow: auto;
   overflow-x: hidden;
   flex: 1;
@@ -311,20 +510,172 @@ body {
 }
 
 .mu-field {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .mu-field > label {
   display: block;
   font-size: 12px;
+  font-weight: 500;
   color: var(--mu-muted);
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .mu-hint {
   font-size: 12px;
   color: var(--mu-muted);
+  line-height: 1.65;
+}
+
+.mu-panel-lead {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--mu-line);
+  background: linear-gradient(135deg, var(--mu-hover), transparent 75%);
+}
+
+.mu-panel-lead-title {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--mu-text);
+  margin-bottom: 3px;
+}
+
+.mu-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mu-addon {
+  display: inline-flex;
+  align-items: center;
+  align-self: stretch;
+  padding: 0 10px;
+  border: 1px solid var(--mu-line-strong);
+  border-left: none;
+  border-radius: 0 10px 10px 0;
+  background: var(--mu-hover);
+  font-size: 12px;
+  color: var(--mu-muted);
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------ 编曲面板：分区卡片 */
+
+.mu-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mu-builder-pos {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--mu-line);
+  background: var(--mu-elevated);
+}
+
+.mu-builder-pos-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--mu-accent-2);
+  box-shadow: 0 0 0 4px rgba(62, 230, 207, 0.14);
+}
+
+.mu-builder-pos-main {
+  font-size: 13px;
+  color: var(--mu-text);
+}
+
+.mu-builder-pos-main b {
+  color: var(--mu-accent-2);
+  font-weight: 650;
+}
+
+.mu-builder-pos-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--mu-muted);
+}
+
+.mu-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px 13px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--mu-line);
+  background: var(--mu-panel-solid);
+}
+
+.mu-sec-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mu-sec-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--mu-text);
+}
+
+.mu-sec-sub {
+  font-size: 11.5px;
+  color: var(--mu-muted);
+}
+
+.mu-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mu-muted);
+}
+
+.mu-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mu-lbl {
+  font-size: 12px;
+  color: var(--mu-muted);
+  white-space: nowrap;
+}
+
+.mu-num.ant-input-number {
+  width: 58px;
+}
+
+.mu-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mu-order {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--mu-elevated);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
   line-height: 1.6;
+  color: var(--mu-muted);
+  word-break: break-word;
 }
 
 .mu-abc {
@@ -383,36 +734,60 @@ body {
 }
 
 .mu-right .ant-tabs-nav {
-  margin-bottom: 4px !important;
+  margin: 0 !important;
+  padding: 0 14px;
 }
 
-.mu-right .ant-tabs-content-holder {
+/* antd 6 的 Tabs 结构是 body-holder > body > content > tabpane，
+   老版本是 content-holder > content > tabpane —— 两套都兜住 */
+.mu-right .ant-tabs-content-holder,
+.mu-right .ant-tabs-body-holder {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
-.mu-right .ant-tabs-content,
+.mu-right .ant-tabs-body,
+.mu-right .ant-tabs-content {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+
+/* antd 6 直接把面板挂在这个容器下，容器得是纵向 flex 面板才能被压住并滚动 */
+.mu-right .ant-tabs-content {
+  display: flex;
+  flex-direction: column;
+}
+
 .mu-right .ant-tabs-tabpane {
   height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 /* ------------------------------------------------------------ 窄窗口降级 */
 @media (max-width: 1240px) {
   .mu-left {
-    width: 200px;
+    width: 204px;
   }
   .mu-right {
-    width: 300px;
+    width: 320px;
+  }
+  .mu-title-input.ant-input {
+    width: 150px;
   }
 }
 
 @media (max-width: 1080px) {
   .mu-left {
-    width: 176px;
+    width: 184px;
   }
-  .mu-title-input {
-    width: 150px;
+  .mu-brand-name {
+    display: none;
   }
 }
 

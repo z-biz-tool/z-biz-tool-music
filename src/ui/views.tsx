@@ -1039,12 +1039,12 @@ export function TrackList({
   return (
     <>
       <div className="mu-pane-head">
-        <span>轨道</span>
+        <span className="mu-pane-title">轨道</span>
         <Select
           size="small"
           suffixIcon={<PlusOutlined />}
-          placeholder="添加"
-          style={{ width: 92 }}
+          placeholder="添加乐器"
+          style={{ width: 108 }}
           value={null}
           onChange={(v) => onAdd(String(v) as InstrumentId)}
           options={INSTRUMENTS.map((i) => ({ value: i.id, label: i.label }))}

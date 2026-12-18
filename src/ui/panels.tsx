@@ -177,9 +177,12 @@ export function AiPanel() {
 
   return (
     <div className="mu-panel-body">
+      <div className="mu-panel-lead">
+        <div className="mu-panel-lead-title">一句话，生成一首曲子</div>
+        <div className="mu-hint">写一句要求，选好调性与小节数，剩下的交给 AI 或本地算法。</div>
+      </div>
       <Segmented
         block
-        size="small"
         value={mode}
         onChange={(v) => setMode(v as AiMode)}
         options={[
@@ -204,7 +207,7 @@ export function AiPanel() {
           </div>
           <Space.Compact block style={{ marginBottom: 10 }}>
             <Select
-              style={{ width: "55%" }}
+              style={{ width: "56%" }}
               value={keySel}
               onChange={setKeySel}
               options={KEYS}
@@ -212,14 +215,14 @@ export function AiPanel() {
               optionFilterProp="label"
             />
             <InputNumber
-              style={{ width: "45%" }}
+              style={{ width: "32%" }}
               min={2}
               max={64}
               value={bars}
               onChange={(v) => setBars(v ?? 8)}
-              addonAfter="小节"
               aria-label="小节数"
             />
+            <span className="mu-addon">小节</span>
           </Space.Compact>
           <div className="mu-field">
             <label htmlFor="ai-style">风格（影响和声进行与织体）</label>
@@ -268,10 +271,10 @@ export function AiPanel() {
         </div>
       )}
 
-      <Space style={{ width: "100%" }} size={8}>
+      <Space style={{ width: "100%" }} size={8} wrap>
         <Tooltip title={hasKey ? "把要求发给大模型，等它写完" : "先在下方「AI 服务」里填 API Key"}>
           <Button
-            type="primary"
+            type={hasKey ? "primary" : "default"}
             icon={<CloudOutlined />}
             loading={busy}
             disabled={!hasKey}
@@ -290,7 +293,12 @@ export function AiPanel() {
             取消
           </Button>
         )}
-        <Button icon={<ThunderboltOutlined />} onClick={runLocal} disabled={busy}>
+        <Button
+          type={hasKey ? "default" : "primary"}
+          icon={<ThunderboltOutlined />}
+          onClick={runLocal}
+          disabled={busy}
+        >
           本地生成
         </Button>
       </Space>
@@ -425,14 +433,17 @@ export function TheoryPanel() {
         </div>
         <div>
           <div className="mu-hint">速度</div>
-          <InputNumber
-            style={{ width: 92 }}
-            min={20}
-            max={300}
-            value={score.tempo}
-            onChange={(v) => v && store.setTempo(v)}
-            addonAfter="BPM"
-          />
+          <div className="mu-inline">
+            <InputNumber
+              style={{ width: 78 }}
+              min={20}
+              max={300}
+              value={score.tempo}
+              onChange={(v) => v && store.setTempo(v)}
+              aria-label="速度"
+            />
+            <span className="mu-unit">BPM</span>
+          </div>
         </div>
       </Space>
 
