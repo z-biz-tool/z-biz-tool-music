@@ -35,11 +35,13 @@ import {
   ImportOutlined,
   MoonOutlined,
   NumberOutlined,
+  RedoOutlined,
   SaveOutlined,
   SettingOutlined,
   SlidersOutlined,
   SoundOutlined,
   SunOutlined,
+  UndoOutlined,
   RobotOutlined,
   ReadOutlined,
   InfoCircleOutlined,
@@ -125,6 +127,10 @@ export default function App() {
   const settings = useStore((s) => s.settings);
   const hint = useStore((s) => s.hint);
   const dirty = useStore((s) => s.dirty);
+  const canUndo = useStore((s) => s.past.length > 0);
+  const canRedo = useStore((s) => s.future.length > 0);
+  const undoLabel = useStore((s) => s.past[s.past.length - 1]?.label ?? "");
+  const redoLabel = useStore((s) => s.future[0]?.label ?? "");
   const store = useStore();
 
   const engineRef = useRef<PlaybackEngine | null>(null);
@@ -583,6 +589,27 @@ export default function App() {
                 </Tooltip>
                 <Tooltip title="保存工程（⌘S）">
                   <Button icon={<SaveOutlined />} onClick={() => void doSave()} aria-label="保存" />
+                </Tooltip>
+              </Space>
+              <span className="mu-head-divider" />
+              <Space size={2}>
+                <Tooltip title={canUndo ? `撤销：${undoLabel}（⌘Z）` : "撤销（⌘Z）"}>
+                  <Button
+                    type="text"
+                    icon={<UndoOutlined />}
+                    disabled={!canUndo}
+                    onClick={() => store.undo()}
+                    aria-label="撤销"
+                  />
+                </Tooltip>
+                <Tooltip title={canRedo ? `重做：${redoLabel}（⇧⌘Z）` : "重做（⇧⌘Z）"}>
+                  <Button
+                    type="text"
+                    icon={<RedoOutlined />}
+                    disabled={!canRedo}
+                    onClick={() => store.redo()}
+                    aria-label="重做"
+                  />
                 </Tooltip>
               </Space>
             </div>

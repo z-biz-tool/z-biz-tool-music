@@ -261,13 +261,6 @@ export function StaffView({ score, beat }: { score: Score; beat: number }) {
 
   return (
     <div className="mu-paper" ref={paperRef}>
-      <div className="mu-paper-head">
-        <span className="mu-score-title">{score.title}</span>
-        <span>
-          {score.composer ? `${score.composer} · ` : ""}
-          {measureCount(score)} 小节 · {score.tempo} BPM
-        </span>
-      </div>
       {error ? (
         <div className="mu-empty">
           五线谱渲染失败：{error}

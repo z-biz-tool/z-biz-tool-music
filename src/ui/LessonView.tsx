@@ -396,7 +396,7 @@ export default function LessonView({ getEngine, invalidateEngine, onOpenInProjec
             </div>
           </div>
           <Space size={6}>
-            {practice && (
+            {practice && score && (
               <Tooltip title={showJianpu ? "看五线谱" : "看简谱"}>
                 <Button size="small" onClick={() => setShowJianpu((v) => !v)}>
                   {showJianpu ? "五线谱" : "简谱"}
@@ -429,50 +429,56 @@ export default function LessonView({ getEngine, invalidateEngine, onOpenInProjec
             ))}
           </section>
 
-          {/* 练习 */}
-          {practice && score && (
+          {/* 练习（自由探索课没有练习曲谱，但琴键照常要有——讲解里说了「下面的琴键」） */}
+          {practice && (
             <section className="mu-lesson-card">
               <div className="mu-lesson-practice-head">
                 <h3>
                   <SoundOutlined /> 动手练
                 </h3>
-                <Space size={6} wrap>
-                  <Button
-                    size="small"
-                    icon={<PlayCircleOutlined />}
-                    onClick={() => void playDemo()}
-                    disabled={demo !== "none"}
-                  >
-                    听示范
-                  </Button>
-                  {score.tracks.length > 1 && (
+                {score && (
+                  <Space size={6} wrap>
                     <Button
                       size="small"
-                      icon={<CustomerServiceOutlined />}
-                      onClick={() => void playDemo(0)}
+                      icon={<PlayCircleOutlined />}
+                      onClick={() => void playDemo()}
                       disabled={demo !== "none"}
                     >
-                      只听左手（伴奏）
+                      听示范
                     </Button>
-                  )}
-                  <Button size="small" icon={<StopOutlined />} onClick={() => void stopDemo()} disabled={demo === "none"}>
-                    停
-                  </Button>
-                  <Button
-                    size="small"
-                    type={metronome ? "primary" : "default"}
-                    ghost={metronome}
-                    onClick={() => {
-                      setMetronome((v) => !v);
-                      void getEngine().then((e) => e.setMetronome(!metronome)).catch(() => undefined);
-                    }}
-                  >
-                    节拍器
-                  </Button>
-                </Space>
+                    {score.tracks.length > 1 && (
+                      <Button
+                        size="small"
+                        icon={<CustomerServiceOutlined />}
+                        onClick={() => void playDemo(0)}
+                        disabled={demo !== "none"}
+                      >
+                        只听左手（伴奏）
+                      </Button>
+                    )}
+                    <Button size="small" icon={<StopOutlined />} onClick={() => void stopDemo()} disabled={demo === "none"}>
+                      停
+                    </Button>
+                    <Button
+                      size="small"
+                      type={metronome ? "primary" : "default"}
+                      ghost={metronome}
+                      onClick={() => {
+                        setMetronome((v) => !v);
+                        void getEngine().then((e) => e.setMetronome(!metronome)).catch(() => undefined);
+                      }}
+                    >
+                      节拍器
+                    </Button>
+                  </Space>
+                )}
               </div>
 
-              <div className="mu-lesson-sheet">{showJianpu ? <JianpuView score={score} trackIndex={0} beat={0} /> : <StaffView score={score} beat={0} />}</div>
+              {score && (
+                <div className="mu-lesson-sheet">
+                  {showJianpu ? <JianpuView score={score} trackIndex={0} beat={0} /> : <StaffView score={score} beat={0} />}
+                </div>
+              )}
 
               <div className="mu-lesson-kbdbar">
                 <div className="mu-lesson-focus">
@@ -504,12 +510,14 @@ export default function LessonView({ getEngine, invalidateEngine, onOpenInProjec
                 wrong={wrongPitch}
                 onPress={handlePress}
                 showSolfege={showJianpu}
-                keySig={score.key}
+                keySig={score?.key ?? { tonic: 0, mode: "major" }}
               />
 
               <div className="mu-lesson-keys-hint">
                 <span>{KEYBOARD_HINT}</span>
-                <span className="mu-hint">· 简谱对照：{expected.map((p) => solfegeOf(p, score.key)).join(" ")}</span>
+                {score && (
+                  <span className="mu-hint">· 简谱对照：{expected.map((p) => solfegeOf(p, score.key)).join(" ")}</span>
+                )}
               </div>
 
               {phase === "read" && (
@@ -517,11 +525,11 @@ export default function LessonView({ getEngine, invalidateEngine, onOpenInProjec
                   type="info"
                   showIcon
                   style={{ marginTop: 10 }}
-                  message="先看谱，再点开始。"
+                  title={isFree ? "直接动手，随便按。" : "先看谱，再点开始。"}
                   description={
                     <span>
                       {isFree
-                        ? "点「开始探索」，然后随便按琴键。"
+                        ? "点「开始探索」，然后随便按琴键。按过 12 个不同的键就算摸过一遍。"
                         : "点「开始练习」后，琴键上会用青色标出下一个该按的键；按对了变绿，按错了闪红。判定只顺序，不限速度。"}
                     </span>
                   }
@@ -538,7 +546,7 @@ export default function LessonView({ getEngine, invalidateEngine, onOpenInProjec
                   <Button icon={<ReloadOutlined />} onClick={reset} size="small">
                     重来
                   </Button>
-                  {session && !isFree && expected.length > 0 && (
+                  {session && !isFree && score && expected.length > 0 && (
                     <span className="mu-lesson-expected">
                       该按：<b>{expected.map(keyName).join(" + ")}</b>
                       <span className="mu-hint">（{expected.map((p) => solfegeOf(p, score.key)).join(" ")}）</span>
