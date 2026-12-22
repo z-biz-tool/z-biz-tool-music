@@ -150,6 +150,11 @@ export default function App() {
     score.tracks.findIndex((t) => t.id === trackId),
   );
 
+  /* antd 的弹层挂在 body 下、不在 .mu-root 里，靠 html 上的 data-dark 接住主题变量 */
+  useEffect(() => {
+    document.documentElement.dataset.dark = String(settings.dark);
+  }, [settings.dark]);
+
   const ensureEngine = useCallback(async (): Promise<PlaybackEngine> => {
     if (!engineRef.current) {
       const { PlaybackEngine } = await import("./audio/engine.ts");

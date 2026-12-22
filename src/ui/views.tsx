@@ -1029,21 +1029,32 @@ export function TrackList({
   onSelect: (id: string) => void;
   onAdd: (i: InstrumentId) => void;
 }) {
+  const [adding, setAdding] = useState(false);
+  const addRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!adding) return;
+    const onDown = (e: MouseEvent) => {
+      if (!addRef.current?.contains(e.target as Node)) setAdding(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAdding(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [adding]);
+
   return (
     <>
       <div className="mu-pane-head">
         <span className="mu-pane-title">轨道</span>
-        <Select
-          size="small"
-          suffixIcon={<PlusOutlined />}
-          placeholder="添加乐器"
-          style={{ width: 108 }}
-          value={null}
-          onChange={(v) => onAdd(String(v) as InstrumentId)}
-          options={INSTRUMENTS.map((i) => ({ value: i.id, label: i.label }))}
-        />
+        <span className="mu-pane-count">{score.tracks.length} 轨</span>
       </div>
-      <div style={{ overflow: "auto", flex: 1 }}>
+      <div className="mu-track-list">
         {score.tracks.map((t) => (
           <div
             key={t.id}
@@ -1067,6 +1078,40 @@ export function TrackList({
             </div>
           </div>
         ))}
+      </div>
+      <div className="mu-add-wrap" ref={addRef}>
+        {adding && (
+          <div className="mu-add-pop" role="menu" aria-label="添加乐器">
+            <div className="mu-add-pop-head">添加乐器</div>
+            <div className="mu-add-pop-list">
+              {INSTRUMENTS.map((i) => (
+                <button
+                  key={i.id}
+                  type="button"
+                  role="menuitem"
+                  className="mu-add-item"
+                  onClick={() => {
+                    onAdd(i.id);
+                    setAdding(false);
+                  }}
+                >
+                  <span>{i.label}</span>
+                  <PlusOutlined />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <button
+          type="button"
+          className="mu-add-btn"
+          aria-haspopup="menu"
+          aria-expanded={adding}
+          onClick={() => setAdding((v) => !v)}
+        >
+          <PlusOutlined />
+          <span>添加乐器</span>
+        </button>
       </div>
     </>
   );
